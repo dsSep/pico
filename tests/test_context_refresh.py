@@ -64,3 +64,35 @@ def test_refresh_limits(tmp_path, reason):
     prompt, meta = agent.context_engine.build("continue", auto=True)
     assert meta["refreshed_events"] == []
     assert "old value" not in prompt
+
+
+def test_fold_only_exact_repetitions():
+    from pico.context_engine import fold_log
+
+    line = "service healthy for tenant 03\n"
+    assert (
+        fold_log(line * 40 + "error 901")
+        == "[identical lines x40] " + line + "error 901"
+    )
+    phrase = "healthy on node 9. "
+    assert fold_log(phrase * 16 + "FAIL") == "[repeated 16x] " + phrase + "FAIL"
+    unique = "".join(f"node {n} healthy\n" for n in range(100))
+    assert fold_log(unique) == unique
+
+
+def test_fold_before_summary_never_mutates_source(tmp_path):
+    agent = make(tmp_path)
+    body = "repeat this status line\n" * 120 + "FAIL_END"
+    for i in range(6):
+        agent.record(
+            {
+                "role": "tool",
+                "name": "run_shell",
+                "content": body,
+                "args": {"command": "pytest"},
+            }
+        )
+    prompt, meta = agent.context_engine.build("continue", auto=True)
+    assert "FAIL_END" in prompt and meta["folded_tokens"] > 0
+    assert agent.session["history"][0]["content"] == body
+    assert not agent.model_client.prompts

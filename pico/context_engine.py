@@ -12,8 +12,43 @@ RULE = re.compile(
 )
 
 
+# Bound the candidate phrase and only look at the beginning of each log line.
+# A different final assertion or status code must survive.
+_REPEAT = re.compile(r"^(.{8,160}? )\1{3,}")
+
+
+def fold_log(text):
+    lines = []
+    for line in text.splitlines(keepends=True):
+        if lines and lines[-1][0] == line:
+            lines[-1][1] += 1
+        else:
+            lines.append([line, 1])
+    result = []
+    for line, count in lines:
+        match = _REPEAT.match(line)
+        if match:
+            unit = match[1]
+            marker = f"[repeated {match.end() // len(unit)}x] {unit}"
+            if len(marker) < match.end():
+                line = marker + line[match.end() :]
+        if count > 1 and len(line) * (count - 1) > 24:
+            result.append(f"[identical lines x{count}] {line}")
+        else:
+            result.append(line * count)
+    return "".join(result)
+
+
 class ContextEngine:
-    def __init__(self, agent, window, counter=None, notify=None, refresh_reads=False):
+    def __init__(
+        self,
+        agent,
+        window,
+        counter=None,
+        notify=None,
+        refresh_reads=False,
+        fold_logs=True,
+    ):
         self.agent = agent
         self.budget = TokenBudget(window, agent.max_new_tokens, counter)
         self.notify = notify or (lambda msg: None)
@@ -21,6 +56,7 @@ class ContextEngine:
         self.last = {}
         self.cooldown = 0
         self.refresh_reads = refresh_reads
+        self.fold_logs = fold_logs
 
     @property
     def state(self):
@@ -180,7 +216,20 @@ class ContextEngine:
         visible = [line for i, line in events if i != current]
         raw = render([self.summary_text(), *optional, *visible])
         before = budget.count(raw)
-        if before >= budget.limit * 0.6:
+        saved = 0
+        if before >= budget.limit * 0.6 and self.fold_logs:
+            folded = []
+            for i, line in events:
+                if self.history[i].get("name") == "run_shell":
+                    header, separator, body = line.partition("\n")
+                    candidate = header + separator + fold_log(body)
+                    gain = budget.count(line) - budget.count(candidate)
+                    if gain > 0:
+                        saved += gain
+                        line = candidate
+                folded.append((i, line))
+            events = folded
+        if before - saved >= budget.limit * 0.6:
             events = [
                 (
                     i,
@@ -246,6 +295,7 @@ class ContextEngine:
         self.last = {
             "input_estimate": budget.count(prompt),
             "input_limit": budget.limit,
+            "folded_tokens": saved,
             "refreshed_events": refreshed,
             "compaction": attempt,
             "pressure": pressure / budget.limit,

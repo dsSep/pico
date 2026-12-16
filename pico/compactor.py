@@ -96,7 +96,23 @@ def compact(engine, events, focus="", manual=False):
         if after >= before:
             raise ValueError("no gain")
     except (RuntimeError, OSError, ValueError, TypeError, RecursionError) as error:
-        engine.attempt.update(status="fallback", reason=type(error).__name__)
+        reasons = {
+            "schema",
+            "missing field",
+            "invalid fact",
+            "empty fact",
+            "unknown reference",
+            "no room",
+            "summary too large",
+            "no gain",
+        }
+        # Trace safe validation categories without provider bodies or model output.
+        reason = (
+            str(error)
+            if type(error) is ValueError and str(error) in reasons
+            else type(error).__name__
+        )
+        engine.attempt.update(status="fallback", reason=reason)
         engine.notify(
             "Compaction failed. Keeping previous checkpoint and fitting recent events."
         )
