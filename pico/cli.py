@@ -44,6 +44,10 @@ HELP_DETAILS = textwrap.dedent(
     """\
     Commands:
     /help    Show this help message.
+    /context Show context usage. Enable with --context-window TOKENS.
+    /compact [focus]  Summarize active history using the configured model.
+    /pin TEXT, /unpin TEXT  Manage constraints. /rules lists effective rules.
+    /checkpoint, /history [query], /evidence [number]  Inspect session data.
     /memory  Show the agent's distilled working memory.
     /session Show the path to the saved session file.
     /reset   Clear the current session history and memory.
@@ -275,6 +279,8 @@ def build_arg_parser():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
         description="Minimal coding agent for DeepSeek, OpenAI-compatible, Anthropic-compatible, or Ollama models.",
     )
+    parser.add_argument("--context-window", type=int, default=None,
+                        help="Enable token budgeting and model-assisted compaction for this window size.")
     parser.add_argument("prompt", nargs="*", help="Optional one-shot prompt.")
     parser.add_argument("--cwd", default=".", help="Workspace directory.")
     parser.add_argument(
@@ -311,6 +317,12 @@ def build_arg_parser():
 def main(argv=None):
     args = build_arg_parser().parse_args(argv)
     agent = build_agent(args)
+    if args.context_window is not None:
+        try:
+            agent.configure_context(args.context_window, notify=lambda text: print(text, file=sys.stderr))
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
 
     model = getattr(agent.model_client, "model", getattr(args, "model", DEFAULT_OLLAMA_MODEL))
     host = getattr(agent.model_client, "host", getattr(agent.model_client, "base_url", getattr(args, "host", DEFAULT_OLLAMA_HOST)))
@@ -343,6 +355,16 @@ def main(argv=None):
             return 0
         if user_input == "/help":
             print(HELP_DETAILS)
+            continue
+        command, _, arg = user_input.partition(" ")
+        if command in {"/context", "/compact", "/checkpoint", "/pin", "/unpin", "/rules", "/history", "/evidence"}:
+            if not getattr(agent, "context_engine", None):
+                print("Start Pico with --context-window TOKENS to use context commands.")
+                continue
+            try:
+                print(agent.context_engine.command(command, arg.strip()))
+            except (ValueError, RuntimeError, OSError) as exc:
+                print(str(exc), file=sys.stderr)
             continue
         if user_input == "/memory":
             print(agent.memory_text())

@@ -113,3 +113,17 @@ def test_shell_tail_redacted_and_invalidated(tmp_path, monkeypatch):
     assert "FAIL_END" in agent.prompt("continue")
     (tmp_path / "change.py").write_text("changed")
     assert "[0 stale]" in agent.prompt("continue")
+
+
+def test_commands_are_local_except_compact(tmp_path):
+    from pico import build_arg_parser
+    assert build_arg_parser().parse_args(["--context-window", "16384"]).context_window == 16384
+    agent = make(tmp_path)
+    engine = agent.context_engine
+    fill(agent)
+    assert "input_estimate" in engine.command("/context")
+    engine.command("/pin", "Keep it short")
+    assert "Keep it short" in engine.command("/rules")
+    assert "Never change schema." not in engine.command("/unpin", "Never change schema.")
+    assert "FAIL_END" in engine.command("/history", "fail_end")
+    assert not agent.model_client.prompts

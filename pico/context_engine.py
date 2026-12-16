@@ -37,7 +37,7 @@ class ContextEngine:
             if event["role"] == "user":
                 rules.extend(line.strip() for line in re.split(r"(?<=[。！？.!?])\s*|\n", event["content"])
                              if RULE.search(line))
-        return list(dict.fromkeys(rules))
+        return [r for r in dict.fromkeys(rules) if r not in self.state.get("ignored", [])]
 
     def events(self):
         result = []
@@ -147,3 +147,40 @@ class ContextEngine:
             "cursor": self.state["cursor"], "constraint_count": len(self.rules()),
         }
         return prompt, dict(self.last)
+
+    def command(self, command, arg=""):
+        self.evidence.cache.clear()
+        if command == "/compact":
+            return json.dumps(self.compact(arg))
+        if command == "/checkpoint":
+            return self.summary_text() or "No handoff yet."
+        if command == "/context":
+            _, meta = self.agent._build_prompt_and_metadata("")
+            return json.dumps({**{k: meta[k] for k in ("input_estimate", "input_limit", "count_method",
+                               "cursor", "constraint_count", "candidate_tokens")}, "window": self.budget.window,
+                               "output_reserve": self.budget.output, "safety": self.budget.reserve,
+                               "compactions": self.state.get("count", 0)}, indent=2)
+        if command in ("/pin", "/unpin", "/rules"):
+            ignored = self.state.setdefault("ignored", [])
+            if arg and command == "/pin":
+                if arg in ignored:
+                    ignored.remove(arg)
+                self.pin(arg)
+            if arg and command == "/unpin":
+                if arg in self.state["pins"]:
+                    self.state["pins"].remove(arg)
+                if arg in self.rules():
+                    ignored.append(arg)
+            self.agent.session_store.save(self.agent.session)
+            return "\n".join(self.rules()) or "No active rules."
+        if command == "/evidence" and arg:
+            return self.evidence.recover({"event": int(arg)})
+        results = []
+        for i, item in enumerate(self.history):
+            if command == "/evidence" and "evidence" not in item:
+                continue
+            if arg.casefold() not in item["content"].casefold():
+                continue
+            state = "stale" if self.evidence.stale(i) else "recorded"
+            results.append(f"#{i} {state} {item.get('name', item['role'])} {excerpt(item['content'], 120)}")
+        return self.agent.redact_text("\n".join(results[-30:]) or "No matching events.")
