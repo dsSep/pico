@@ -279,6 +279,8 @@ def build_arg_parser():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
         description="Minimal coding agent for DeepSeek, OpenAI-compatible, Anthropic-compatible, or Ollama models.",
     )
+    parser.add_argument("--refresh-reads", action="store_true",
+                        help="With --context-window, re-read up to two small changed files before inference.")
     parser.add_argument("--context-window", type=int, default=None,
                         help="Enable token budgeting and model-assisted compaction for this window size.")
     parser.add_argument("prompt", nargs="*", help="Optional one-shot prompt.")
@@ -319,7 +321,7 @@ def main(argv=None):
     agent = build_agent(args)
     if args.context_window is not None:
         try:
-            agent.configure_context(args.context_window, notify=lambda text: print(text, file=sys.stderr))
+            agent.configure_context(args.context_window, refresh_reads=args.refresh_reads, notify=lambda text: print(text, file=sys.stderr))
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2

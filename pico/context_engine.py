@@ -13,13 +13,14 @@ RULE = re.compile(
 
 
 class ContextEngine:
-    def __init__(self, agent, window, counter=None, notify=None):
+    def __init__(self, agent, window, counter=None, notify=None, refresh_reads=False):
         self.agent = agent
         self.budget = TokenBudget(window, agent.max_new_tokens, counter)
         self.notify = notify or (lambda msg: None)
         self.evidence = Evidence(self)
         self.last = {}
         self.cooldown = 0
+        self.refresh_reads = refresh_reads
 
     @property
     def state(self):
@@ -198,6 +199,20 @@ class ContextEngine:
                 ]
             )
         )
+        refreshed = []
+        if self.refresh_reads and auto:
+            refs = {i for i, _ in events}
+            for facts in self.state.get("summary", {}).values():
+                refs.update(i for fact in facts for i in fact["refs"])
+            for ref, text in self.evidence.refresh(refs):
+                required = [
+                    self.summary_text(),
+                    text,
+                    *(excerpt(s, 480) for i, s in events[-2:] if i != current),
+                ]
+                if budget.count(render(required)) <= budget.limit:
+                    fixed.append(text)
+                    refreshed.append(ref)
         self.minimum = render(
             [excerpt(line, 480) for i, line in events[-2:] if i != current]
         )
@@ -231,6 +246,7 @@ class ContextEngine:
         self.last = {
             "input_estimate": budget.count(prompt),
             "input_limit": budget.limit,
+            "refreshed_events": refreshed,
             "compaction": attempt,
             "pressure": pressure / budget.limit,
             "candidate_tokens": before,

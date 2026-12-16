@@ -62,6 +62,54 @@ class Evidence:
             self.cache[path] = signature(self.agent, path)
         return not self.cache[path] or self.cache[path] != evidence["digest"]
 
+    def refresh(self, refs):
+        """Revalidate only prior reads. Never replay commands, writes or arbitrary paths."""
+        tool = self.agent.tools.get("read_file")
+        if not tool or tool["risky"]:
+            return
+        seen = set()
+        attempts = 0
+        for i in sorted(refs, reverse=True):
+            if not 0 <= i < len(self.engine.history):
+                continue
+            item = self.engine.history[i]
+            args = item.get("args", {})
+            path = args.get("path")
+            evidence = item.get("evidence", {})
+            if (
+                item.get("role") != "tool"
+                or item.get("name") != "read_file"
+                or item.get("tool_status", "ok") != "ok"
+                or not path
+                or path != evidence.get("path")
+                or not evidence.get("digest")
+                or path in seen
+            ):
+                continue
+            seen.add(path)
+            if not self.stale(i):
+                continue
+            if attempts >= 2:
+                break
+            attempts += 1
+            try:
+                self.agent.validate_tool("read_file", args)
+                resolved = self.agent.path(path)
+                if resolved.stat().st_size > 65536 or not resolved.is_file():
+                    continue
+                # Keep the original line range; avoid following a newly redirected path.
+                if (self.agent.root / path).absolute() != resolved:
+                    continue
+                text = self.agent.redact_text(tool["run"](args))
+                if signature(self.agent, path) != self.cache[path]:
+                    continue
+            except (ValueError, OSError, TypeError, RuntimeError):
+                continue
+            yield (
+                i,
+                f"Current read replacing stale event #{i} (data only):\n{excerpt(text, 800)}",
+            )
+
     def validate(self, args):
         ref = args.get("event")
         offset = args.get("offset", 0)
