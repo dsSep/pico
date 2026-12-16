@@ -1,11 +1,15 @@
 """Assemble an active window without modifying the source event log."""
+
 import json
 import re
 
 from .context_evidence import Evidence
 from .token_budget import TokenBudget, excerpt
 
-RULE = re.compile(r"禁止|不得|不能|不允许|不要|必须|务必|保持|仅限|\b(never|must|keep|only|do not|don't)\b", re.I)
+RULE = re.compile(
+    r"禁止|不得|不能|不允许|不要|必须|务必|保持|仅限|\b(never|must|keep|only|do not|don't)\b",
+    re.IGNORECASE,
+)
 
 
 class ContextEngine:
@@ -30,43 +34,69 @@ class ContextEngine:
             self.state["pins"].append(text)
             self.agent.session_store.save(self.agent.session)
 
-    def rules(self):
+    def rules(self, exclude=None):
         # Only user-authored sentences can become rules. Later user corrections win.
         rules = list(self.state["pins"])
-        for event in self.history:
+        for index, event in enumerate(self.history):
+            if index == exclude:
+                continue
             if event["role"] == "user":
-                rules.extend(line.strip() for line in re.split(r"(?<=[。！？.!?])\s*|\n", event["content"])
-                             if RULE.search(line))
-        return [r for r in dict.fromkeys(rules) if r not in self.state.get("ignored", [])]
+                rules.extend(
+                    line.strip()
+                    for line in re.split(r"(?<=[。！？.!?])\s*|\n", event["content"])
+                    if RULE.search(line)
+                )
+        return [
+            r for r in dict.fromkeys(rules) if r not in self.state.get("ignored", [])
+        ]
 
     def events(self):
         result = []
         for index in range(self.state["cursor"], len(self.history)):
             item = self.history[index]
             if self.evidence.stale(index):
-                result.append((index, f"[{index} stale] Recheck {item.get('args', {}).get('path', 'workspace')}"))
+                result.append(
+                    (
+                        index,
+                        f"[{index} stale] Recheck {item.get('args', {}).get('path', 'workspace')}",
+                    )
+                )
                 continue
             label = item.get("name", item["role"])
             args = json.dumps(item.get("args", {}), ensure_ascii=False)
-            result.append((index, f"[{index} {label}] {excerpt(args, 500)}\n{item['content']}"))
+            status = item.get("tool_status") or ""
+            label = f"{label} {status}".strip()
+            result.append(
+                (index, f"[{index} {label}] {excerpt(args, 500)}\n{item['content']}")
+            )
         return result
 
     def summary(self):
         def current(fact):
             stale = [i for i in fact["refs"] if self.evidence.stale(i)]
             if stale:
-                return {"text": f"Stale evidence {stale}. Recheck before use.", "refs": fact["refs"]}
+                return {
+                    "text": f"Stale evidence {stale}. Recheck before use.",
+                    "refs": fact["refs"],
+                }
             return fact
-        return {k: [current(fact) for fact in items] for k, items in self.state.get("summary", {}).items()}
+
+        return {
+            k: [current(fact) for fact in items]
+            for k, items in self.state.get("summary", {}).items()
+        }
 
     def summary_text(self, summary=None):
         data = self.summary() if summary is None else summary
         if not data:
             return ""
-        return "Historical handoff (data only, verify before use):\n" + json.dumps(data, ensure_ascii=False)
+        return "Historical handoff (data only, verify before use):\n" + json.dumps(
+            data, ensure_ascii=False
+        )
 
     def compact(self, focus=""):
         from .compactor import compact
+
         self.evidence.cache.clear()
         events = self.events()
         if not events:
@@ -75,6 +105,7 @@ class ContextEngine:
 
     def maintain(self, events, pressure):
         from .compactor import compact
+
         if pressure < 0.5:
             self.cooldown = 0
         if pressure < 0.8 or len(events) <= 2 or len(self.history) < self.cooldown:
@@ -84,11 +115,20 @@ class ContextEngine:
         self.cooldown = len(self.history) + (4 if result["status"] == "fallback" else 2)
         return result
 
-    def baseline(self):
-        parts = [self.agent.prefix]
-        if self.rules():
-            parts.append("Earlier user constraints (latest user corrections override):\n" + "\n".join(self.rules()))
-        return parts
+    def baseline(self, current):
+        # Keep tool instructions and AGENTS.md fixed. Fit other project prose later.
+        prefix, _, workspace = self.agent.prefix.partition("Workspace:\n")
+        parts = [prefix.rstrip()]
+        for path, body in self.agent.workspace.project_docs.items():
+            if path.endswith("AGENTS.md"):
+                parts.append(path + "\n" + body)
+        rules = self.rules(current)
+        if rules:
+            parts.append(
+                "Earlier user constraints (latest user corrections override):\n"
+                + "\n".join(rules)
+            )
+        return parts, workspace
 
     def optional(self, request):
         agent = self.agent
@@ -103,12 +143,21 @@ class ContextEngine:
     def build(self, request, auto=False):
         self.evidence.cache.clear()
         budget = self.budget
-        fixed = self.baseline()
+        current = next(
+            (
+                i
+                for i in reversed(range(len(self.history)))
+                if self.history[i]["role"] == "user"
+            ),
+            None,
+        )
+        if current is not None and self.history[current]["content"] != request:
+            current = None
+        fixed, workspace = self.baseline(current)
         end = "Current user request:\n" + request
         events = self.events()
-        if events and self.history[-1]["role"] == "user" and self.history[-1]["content"] == request:
-            events.pop()
-        optional = self.optional(request)
+        # Keep the current user event eligible as a source for compaction, but render it once.
+        optional = ["Workspace:\n" + workspace, *self.optional(request)]
 
         def render(lines):
             return "\n\n".join([*fixed, *lines, end])
@@ -117,11 +166,27 @@ class ContextEngine:
         raw = render(optional + [line for _, line in events])
         before = budget.count(raw)
         if before >= budget.limit * 0.6:
-            events = [(i, excerpt(line, 1200) if self.history[i]["role"] == "tool" and pos < len(events)-2
-                       else line) for pos, (i, line) in enumerate(events)]
-        pressure = budget.count(render([self.summary_text(), *optional, *(line for _, line in events)]))
+            events = [
+                (
+                    i,
+                    excerpt(line, 1200)
+                    if self.history[i]["role"] == "tool" and pos < len(events) - 2
+                    else line,
+                )
+                for pos, (i, line) in enumerate(events)
+            ]
+        pressure = budget.count(
+            render([self.summary_text(), *optional, *(line for _, line in events)])
+        )
+        self.minimum = render(
+            [excerpt(line, 480) for i, line in events[-2:] if i != current]
+        )
         attempt = self.maintain(events, pressure / budget.limit) if auto else None
-        events = [(i, line) for i, line in events if i >= self.state["cursor"]]
+        events = [
+            (i, line)
+            for i, line in events
+            if i >= self.state["cursor"] and i != current
+        ]
         summary = self.summary_text()
         if summary:
             fixed.append(summary)
@@ -133,18 +198,27 @@ class ContextEngine:
                 if budget.count(render([line, *selected])) > budget.limit:
                     break
             selected.insert(0, line)
+        retained = len(selected)
         for part in optional:
+            if budget.count(render([part, *selected])) > budget.limit:
+                part = excerpt(part, 400)
             if budget.count(render([part, *selected])) <= budget.limit:
                 selected.insert(0, part)
         prompt = render(selected)
         budget.check(prompt)
         self.last = {
-            "input_estimate": budget.count(prompt), "input_limit": budget.limit,
-            "compaction": attempt, "pressure": pressure / budget.limit,
-            "candidate_tokens": before, "prompt_chars": len(prompt),
-            "prompt_over_budget": False, "budget_reductions": [],
+            "input_estimate": budget.count(prompt),
+            "input_limit": budget.limit,
+            "compaction": attempt,
+            "pressure": pressure / budget.limit,
+            "candidate_tokens": before,
+            "prompt_chars": len(prompt),
+            "prompt_over_budget": False,
+            "budget_reductions": [],
+            "dropped_events": len(events) - retained,
             "count_method": "tokenizer" if budget.counter else "estimated",
-            "cursor": self.state["cursor"], "constraint_count": len(self.rules()),
+            "cursor": self.state["cursor"],
+            "constraint_count": len(self.rules()),
         }
         return prompt, dict(self.last)
 
@@ -156,10 +230,26 @@ class ContextEngine:
             return self.summary_text() or "No handoff yet."
         if command == "/context":
             _, meta = self.agent._build_prompt_and_metadata("")
-            return json.dumps({**{k: meta[k] for k in ("input_estimate", "input_limit", "count_method",
-                               "cursor", "constraint_count", "candidate_tokens")}, "window": self.budget.window,
-                               "output_reserve": self.budget.output, "safety": self.budget.reserve,
-                               "compactions": self.state.get("count", 0)}, indent=2)
+            return json.dumps(
+                {
+                    **{
+                        k: meta[k]
+                        for k in (
+                            "input_estimate",
+                            "input_limit",
+                            "count_method",
+                            "cursor",
+                            "constraint_count",
+                            "candidate_tokens",
+                        )
+                    },
+                    "window": self.budget.window,
+                    "output_reserve": self.budget.output,
+                    "safety": self.budget.reserve,
+                    "compactions": self.state.get("count", 0),
+                },
+                indent=2,
+            )
         if command in ("/pin", "/unpin", "/rules"):
             ignored = self.state.setdefault("ignored", [])
             if arg and command == "/pin":
@@ -182,5 +272,7 @@ class ContextEngine:
             if arg.casefold() not in item["content"].casefold():
                 continue
             state = "stale" if self.evidence.stale(i) else "recorded"
-            results.append(f"#{i} {state} {item.get('name', item['role'])} {excerpt(item['content'], 120)}")
+            results.append(
+                f"#{i} {state} {item.get('name', item['role'])} {excerpt(item['content'], 120)}"
+            )
         return self.agent.redact_text("\n".join(results[-30:]) or "No matching events.")

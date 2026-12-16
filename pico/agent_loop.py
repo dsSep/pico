@@ -128,6 +128,8 @@ class AgentLoop:
     def run(self, user_message):
         agent = self.agent
         run_started_at = time.monotonic()
+        if agent.context_engine:
+            agent.context_engine.budget.check("Current user request:\n" + user_message)
         agent.memory.set_task_summary(user_message)
         agent.record({"role": "user", "content": user_message, "created_at": now()})
 

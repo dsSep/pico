@@ -1,4 +1,5 @@
 """Count the complete rendered input, including separators, before each request."""
+
 from math import ceil
 
 
@@ -26,11 +27,13 @@ class TokenBudget:
 
     def check(self, text):
         if self.count(text) > self.limit:
-            raise RuntimeError("context limit exceeded: shorten the request or unpin old rules")
+            raise RuntimeError(
+                "context limit exceeded: shorten the request or unpin old rules"
+            )
 
 
 def excerpt(text, size):
     if len(text) <= size:
         return text
     # Keep the end of test logs, where the failing assertion usually appears.
-    return text[:size // 3] + "\n...[omitted]...\n" + text[-(size - size // 3):]
+    return text[: size // 3] + "\n...[omitted]...\n" + text[-(size - size // 3) :]
