@@ -60,6 +60,9 @@ class AgentLoop:
             prompt_cache_retention = "in_memory"
         model_started_at = time.monotonic()
         try:
+            if agent.context_engine:
+                agent.context_engine.budget.check(prompt)
+                prompt_metadata["input_estimate"] = agent.context_engine.budget.count(prompt)
             raw = agent.model_client.complete(
                 prompt,
                 agent.max_new_tokens,
@@ -77,6 +80,8 @@ class AgentLoop:
         completion_metadata = dict(getattr(agent.model_client, "last_completion_metadata", {}) or {})
         if completion_metadata:
             prompt_metadata.update(completion_metadata)
+        if agent.context_engine:
+            agent.context_engine.budget.observe(prompt, completion_metadata.get("input_tokens"))
         agent.last_completion_metadata = completion_metadata
         agent.last_prompt_metadata = prompt_metadata
         kind, payload = agent.parse(raw)

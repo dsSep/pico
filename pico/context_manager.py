@@ -96,6 +96,9 @@ class ContextManager:
         的最后一道组装工序。`WorkspaceContext` 提供稳定前缀，`LayeredMemory`
         提供工作记忆，这个函数则把它们和当前请求合成一份可控大小的 prompt。
         """
+        engine = getattr(self.agent, "context_engine", None)
+        if engine is not None and self is self.agent.context_manager:
+            return engine.build(str(user_message))
         user_message = str(user_message)
         self.section_floors = self._compute_section_floors()
         memory_enabled = True

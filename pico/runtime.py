@@ -103,6 +103,7 @@ class Pico:
         self.tool_executor = ToolExecutor(self)
         self.prefix_state = self.build_prefix()
         self.prefix = self.prefix_state.text
+        self.context_engine = None
         self.context_manager = ContextManager(self)
         self.resume_state = self.evaluate_resume_state()
         self.session_path = self.session_store.save(self.session)
@@ -264,6 +265,11 @@ class Pico:
 
     def feature_enabled(self, name):
         return bool(self.feature_flags.get(str(name), False))
+
+    def configure_context(self, window, **options):
+        from .context_engine import ContextEngine
+        self.context_engine = ContextEngine(self, window, **options)
+        return self.context_engine
 
     def prompt(self, user_message):
         prompt, _ = self._build_prompt_and_metadata(user_message)
@@ -763,6 +769,9 @@ class Pico:
 
     def reset(self):
         self.session["history"] = []
+        self.session.pop("context_v2", None)
+        self.session.pop("checkpoints", None)
+        self._ensure_session_shape()
         self.session["memory"].clear()
         self.session["memory"].update(memorylib.default_memory_state())
         self.memory = memorylib.LayeredMemory(self.session["memory"], workspace_root=self.root)
