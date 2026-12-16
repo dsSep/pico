@@ -6,6 +6,12 @@
 
 它更像一个能在仓库里持续工作的命令行助手，不是纯聊天窗口。你可以拿它做代码排查、测试修复、仓库分析，或者让它在当前项目里执行一次性的工程任务。
 
+## 长任务上下文管理
+
+运行 `python -m pico --context-window 32768` 开启模型辅助的上下文压缩。请按实际模型设置窗口。用 `/context` 检查预算，`/pin` 固定约束，`/compact` 手动交接，`/evidence` 找回工具输出。摘要会额外调用当前模型。
+
+[查看设计、失败处理与离线对照实验](docs/context-v2.md)
+
 ## 在线 Demo
 
 **[立即体验 Pico 智能体交互演示 →](https://pico-agent-playground.foggygem1024.chatgpt.site)**

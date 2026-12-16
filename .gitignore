@@ -62,3 +62,5 @@ Thumbs.db
 
 # Packaging metadata
 pico.egg-info/
+
+!docs/context-v2.md
