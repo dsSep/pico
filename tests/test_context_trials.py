@@ -29,7 +29,10 @@ def test_reproduce_published_results():
         assert metrics == expected["arms"][arm]
     for metric, tests in actual["tests"].items():
         for pair, entry in tests.items():
-            assert entry == pytest.approx(expected["tests"][metric][pair])
+            reference = expected["tests"][metric][pair]
+            assert entry.keys() == reference.keys()
+            for key, value in entry.items():
+                assert value == pytest.approx(reference[key])
     with pytest.raises(ValueError):
         analyze(rows[1:])
     rows[1]["calls"][0]["id"] = rows[0]["calls"][0]["id"]
