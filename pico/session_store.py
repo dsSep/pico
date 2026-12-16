@@ -15,7 +15,7 @@ class SessionStore:
     def save(self, session):
         path = self.path(session["id"])
         from uuid import uuid4
-        temp = path.with_suffix("." + uuid4().hex + ".tmp")
+        temp = path.with_name(uuid4().hex[:16] + ".tmp")
         try:
             temp.write_text(json.dumps(session, indent=2), encoding="utf-8")
             temp.replace(path)

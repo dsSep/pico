@@ -134,10 +134,23 @@ class ContextEngine:
         agent = self.agent
         parts = []
         if agent.feature_enabled("memory"):
-            parts.append(excerpt(agent.memory_text(), 1600))
+            memory = agent.memory_text()
+            # ask() also stores this turn in working memory; render it only at the end.
+            task = agent.memory.to_dict()["working"]["task_summary"]
+            if task == request:
+                memory = memory.replace(f"- task: {task}\n", "", 1)
+            parts.append(excerpt(memory, 1600))
             if agent.feature_enabled("relevant_memory"):
                 notes = agent.memory.retrieval_candidates(request, limit=3)
-                parts.extend(excerpt(n["text"], 400) for n in notes)
+                # File snippets already go through the freshness-checked working memory.
+                # Old episodic copies have no version and must not bypass that check.
+                for note in notes:
+                    if (
+                        note.get("source")
+                        and note.get("kind", "episodic") == "episodic"
+                    ):
+                        continue
+                    parts.append(excerpt(note["text"], 400))
         return parts
 
     def build(self, request, auto=False):
@@ -163,7 +176,8 @@ class ContextEngine:
             return "\n\n".join([*fixed, *lines, end])
 
         budget.check(render([]))
-        raw = render(optional + [line for _, line in events])
+        visible = [line for i, line in events if i != current]
+        raw = render([self.summary_text(), *optional, *visible])
         before = budget.count(raw)
         if before >= budget.limit * 0.6:
             events = [
@@ -176,7 +190,13 @@ class ContextEngine:
                 for pos, (i, line) in enumerate(events)
             ]
         pressure = budget.count(
-            render([self.summary_text(), *optional, *(line for _, line in events)])
+            render(
+                [
+                    self.summary_text(),
+                    *optional,
+                    *(line for i, line in events if i != current),
+                ]
+            )
         )
         self.minimum = render(
             [excerpt(line, 480) for i, line in events[-2:] if i != current]
@@ -192,11 +212,13 @@ class ContextEngine:
             fixed.append(summary)
             budget.check(render([]))
         selected = []
+        clipped = 0
         for _, line in reversed(events):
             if budget.count(render([line, *selected])) > budget.limit:
                 line = excerpt(line, 480)
                 if budget.count(render([line, *selected])) > budget.limit:
                     break
+                clipped += 1
             selected.insert(0, line)
         retained = len(selected)
         for part in optional:
@@ -216,6 +238,7 @@ class ContextEngine:
             "prompt_over_budget": False,
             "budget_reductions": [],
             "dropped_events": len(events) - retained,
+            "clipped_to_fit": clipped,
             "count_method": "tokenizer" if budget.counter else "estimated",
             "cursor": self.state["cursor"],
             "constraint_count": len(self.rules()),
@@ -241,6 +264,8 @@ class ContextEngine:
                             "cursor",
                             "constraint_count",
                             "candidate_tokens",
+                            "dropped_events",
+                            "clipped_to_fit",
                         )
                     },
                     "window": self.budget.window,

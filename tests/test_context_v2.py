@@ -201,3 +201,22 @@ def test_timeout_stops_retrying(tmp_path):
         assert "Never change schema." in prompt
         assert meta["input_estimate"] <= meta["input_limit"]
     assert len(agent.model_client.prompts) == 1
+
+
+def test_stale_episodic_copy_cannot_restore_old_file(tmp_path):
+    agent = make(tmp_path)
+    path = tmp_path / "auth.py"
+    path.write_text("OBSOLETE_AUTH_LOGIC")
+    args = {"path": "auth.py"}
+    text = agent.run_tool("read_file", args)
+    agent.record({"role": "tool", "name": "read_file", "args": args, "content": text})
+    path.write_text("replacement")
+    assert "OBSOLETE_AUTH_LOGIC" not in agent.prompt("check auth.py")
+
+
+def test_legacy_mode_never_spends_extra_request(tmp_path):
+    agent = make(tmp_path, ["<final>ok</final>"])
+    fill(agent)
+    agent.context_engine = None
+    assert agent.ask("Continue") == "ok"
+    assert len(agent.model_client.prompts) == 1
