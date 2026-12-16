@@ -10,7 +10,7 @@
 
 运行 `python -m pico --context-window 32768` 开启模型辅助的上下文压缩。请按实际模型设置窗口。用 `/context` 检查预算，`/pin` 固定约束，`/compact` 手动交接，`/evidence` 找回工具输出。摘要会额外调用当前模型。
 
-[查看设计、失败处理与离线对照实验](docs/context-v2.md)
+[查看设计、失败处理与离线对照实验](docs/context-v2.md) · [900 trials / DeepSeek Flash](benchmarks/results/context-v2/README.md)
 
 ## 在线 Demo
 
