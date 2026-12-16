@@ -14,7 +14,13 @@ class SessionStore:
 
     def save(self, session):
         path = self.path(session["id"])
-        path.write_text(json.dumps(session, indent=2), encoding="utf-8")
+        from uuid import uuid4
+        temp = path.with_suffix("." + uuid4().hex + ".tmp")
+        try:
+            temp.write_text(json.dumps(session, indent=2), encoding="utf-8")
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
         return path
 
     def load(self, session_id):

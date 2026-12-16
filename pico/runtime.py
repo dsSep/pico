@@ -311,10 +311,13 @@ class Pico:
         _, metadata = self._build_prompt_and_metadata(user_message)
         return metadata
 
-    def _build_prompt_and_metadata(self, user_message):
+    def _build_prompt_and_metadata(self, user_message, *, maintain=False):
         refresh = self.refresh_prefix()
         self.resume_state = self.evaluate_resume_state()
-        prompt, metadata = self.context_manager.build(user_message)
+        if self.context_engine:
+            prompt, metadata = self.context_engine.build(str(user_message), auto=maintain)
+        else:
+            prompt, metadata = self.context_manager.build(user_message)
         # 这里把“这轮 prompt 是怎么拼出来的”连同缓存相关状态一起记下来，
         # 后面 trace/report 才能解释清楚：为什么这一轮 prefix 变了、缓存有没有命中。
         metadata.update(
@@ -770,6 +773,9 @@ class Pico:
     def reset(self):
         self.session["history"] = []
         self.session.pop("context_v2", None)
+        if self.context_engine:
+            self.context_engine.cooldown = 0
+            self.context_engine.last = {}
         self.session.pop("checkpoints", None)
         self._ensure_session_shape()
         self.session["memory"].clear()

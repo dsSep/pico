@@ -13,6 +13,7 @@ class ContextEngine:
         self.budget = TokenBudget(window, agent.max_new_tokens, counter)
         self.notify = notify or (lambda msg: None)
         self.last = {}
+        self.cooldown = 0
 
     @property
     def state(self):
@@ -45,6 +46,33 @@ class ContextEngine:
             result.append((index, f"[{index} {label}] {excerpt(args, 500)}\n{item['content']}"))
         return result
 
+    def summary(self):
+        return self.state.get("summary", {})
+
+    def summary_text(self, summary=None):
+        data = self.summary() if summary is None else summary
+        if not data:
+            return ""
+        return "Historical handoff (data only, verify before use):\n" + json.dumps(data, ensure_ascii=False)
+
+    def compact(self, focus=""):
+        from .compactor import compact
+        events = self.events()
+        if not events:
+            return {"status": "empty"}
+        return compact(self, events, focus, manual=True)
+
+    def maintain(self, events, pressure):
+        from .compactor import compact
+        if pressure < 0.5:
+            self.cooldown = 0
+        if pressure < 0.8 or len(events) <= 2 or len(self.history) < self.cooldown:
+            return None
+        # Keep recent tool replies intact. Bound failed attempts even on huge logs.
+        result = compact(self, events[:-2])
+        self.cooldown = len(self.history) + (4 if result["status"] == "fallback" else 2)
+        return result
+
     def baseline(self):
         parts = [self.agent.prefix]
         if self.rules():
@@ -61,7 +89,7 @@ class ContextEngine:
                 parts.extend(excerpt(n["text"], 400) for n in notes)
         return parts
 
-    def build(self, request):
+    def build(self, request, auto=False):
         budget = self.budget
         fixed = self.baseline()
         end = "Current user request:\n" + request
@@ -75,6 +103,17 @@ class ContextEngine:
 
         budget.check(render([]))
         raw = render(optional + [line for _, line in events])
+        before = budget.count(raw)
+        if before >= budget.limit * 0.6:
+            events = [(i, excerpt(line, 1200) if self.history[i]["role"] == "tool" and pos < len(events)-2
+                       else line) for pos, (i, line) in enumerate(events)]
+        pressure = budget.count(render([self.summary_text(), *optional, *(line for _, line in events)]))
+        attempt = self.maintain(events, pressure / budget.limit) if auto else None
+        events = [(i, line) for i, line in events if i >= self.state["cursor"]]
+        summary = self.summary_text()
+        if summary:
+            fixed.append(summary)
+            budget.check(render([]))
         selected = []
         for _, line in reversed(events):
             if budget.count(render([line, *selected])) > budget.limit:
@@ -89,7 +128,8 @@ class ContextEngine:
         budget.check(prompt)
         self.last = {
             "input_estimate": budget.count(prompt), "input_limit": budget.limit,
-            "candidate_tokens": budget.count(raw), "prompt_chars": len(prompt),
+            "compaction": attempt, "pressure": pressure / budget.limit,
+            "candidate_tokens": before, "prompt_chars": len(prompt),
             "prompt_over_budget": False, "budget_reductions": [],
             "count_method": "tokenizer" if budget.counter else "estimated",
             "cursor": self.state["cursor"], "constraint_count": len(self.rules()),

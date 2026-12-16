@@ -159,7 +159,7 @@ class AgentLoop:
             task_state.record_attempt()
             agent.run_store.write_task_state(task_state)
             prompt_started_at = time.monotonic()
-            prompt, prompt_metadata = agent._build_prompt_and_metadata(user_message)
+            prompt, prompt_metadata = agent._build_prompt_and_metadata(user_message, maintain=True)
             agent.emit_trace(
                 task_state,
                 "prompt_built",
@@ -270,7 +270,7 @@ class AgentLoop:
             task_state.record_attempt()
             agent.run_store.write_task_state(task_state)
             prompt_started_at = time.monotonic()
-            prompt, prompt_metadata = agent._build_prompt_and_metadata(user_message)
+            prompt, prompt_metadata = agent._build_prompt_and_metadata(user_message, maintain=True)
             prompt += (
                 "\n\nRuntime notice: the tool budget is exhausted. Do not call another tool. "
                 "Use the evidence already present in the tool history and return exactly one "
