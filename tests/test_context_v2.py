@@ -84,3 +84,32 @@ def test_manual_incremental_handoff_keeps_source_events(tmp_path):
     assert "preserve tests" in agent.model_client.prompts[-1]
     assert "0000000000" not in agent.model_client.prompts[-1]
     assert "Repair API" in agent.model_client.prompts[-1]
+
+
+def test_stale_evidence_invalidates_handoff_and_recovery(tmp_path):
+    agent = make(tmp_path, [summary()])
+    path = tmp_path / "auth.py"
+    path.write_text("x"*5000+"FAIL_END")
+    args = {"path": "auth.py"}
+    output = agent.run_tool("read_file", args)
+    agent.record({"role": "tool", "name": "read_file", "args": args, "content": output})
+    assert "FAIL_END" in output
+    assert "FAIL_END" in agent.run_tool("recover_context", {"event": 0, "offset": 3000})
+    assert agent.context_engine.compact()["status"] == "ok"
+    path.write_text("new")
+    prompt = agent.prompt("continue")
+    assert "Stale evidence" in prompt and "Check tests" not in prompt
+    assert "Stale evidence" in agent.run_tool("recover_context", {"event": 0})
+
+
+def test_shell_tail_redacted_and_invalidated(tmp_path, monkeypatch):
+    monkeypatch.setenv("PICO_TEST_SECRET", "hidden-123456")
+    agent = make(tmp_path, secret_env_names=["PICO_TEST_SECRET"])
+    agent.tools["run_shell"]["run"] = lambda args: "exit_code: 1 " + "x"*6000 + "hidden-123456 FAIL_END"
+    args = {"command": "pytest"}
+    output = agent.run_tool("run_shell", args)
+    agent.record({"role": "tool", "name": "run_shell", "args": args, "content": output})
+    assert "hidden-123456" not in str(agent.session["history"])
+    assert "FAIL_END" in agent.prompt("continue")
+    (tmp_path / "change.py").write_text("changed")
+    assert "[0 stale]" in agent.prompt("continue")

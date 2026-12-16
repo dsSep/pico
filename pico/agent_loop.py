@@ -231,6 +231,7 @@ class AgentLoop:
                         "name": name,
                         "args": args,
                         "content": result,
+                        "tool_status": tool_result.metadata.get("tool_status"),
                         "created_at": now(),
                     }
                 )

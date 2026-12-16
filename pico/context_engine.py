@@ -2,6 +2,7 @@
 import json
 import re
 
+from .context_evidence import Evidence
 from .token_budget import TokenBudget, excerpt
 
 RULE = re.compile(r"禁止|不得|不能|不允许|不要|必须|务必|保持|仅限|\b(never|must|keep|only|do not|don't)\b", re.I)
@@ -12,6 +13,7 @@ class ContextEngine:
         self.agent = agent
         self.budget = TokenBudget(window, agent.max_new_tokens, counter)
         self.notify = notify or (lambda msg: None)
+        self.evidence = Evidence(self)
         self.last = {}
         self.cooldown = 0
 
@@ -41,13 +43,21 @@ class ContextEngine:
         result = []
         for index in range(self.state["cursor"], len(self.history)):
             item = self.history[index]
+            if self.evidence.stale(index):
+                result.append((index, f"[{index} stale] Recheck {item.get('args', {}).get('path', 'workspace')}"))
+                continue
             label = item.get("name", item["role"])
             args = json.dumps(item.get("args", {}), ensure_ascii=False)
             result.append((index, f"[{index} {label}] {excerpt(args, 500)}\n{item['content']}"))
         return result
 
     def summary(self):
-        return self.state.get("summary", {})
+        def current(fact):
+            stale = [i for i in fact["refs"] if self.evidence.stale(i)]
+            if stale:
+                return {"text": f"Stale evidence {stale}. Recheck before use.", "refs": fact["refs"]}
+            return fact
+        return {k: [current(fact) for fact in items] for k, items in self.state.get("summary", {}).items()}
 
     def summary_text(self, summary=None):
         data = self.summary() if summary is None else summary
@@ -57,6 +67,7 @@ class ContextEngine:
 
     def compact(self, focus=""):
         from .compactor import compact
+        self.evidence.cache.clear()
         events = self.events()
         if not events:
             return {"status": "empty"}
@@ -90,6 +101,7 @@ class ContextEngine:
         return parts
 
     def build(self, request, auto=False):
+        self.evidence.cache.clear()
         budget = self.budget
         fixed = self.baseline()
         end = "Current user request:\n" + request

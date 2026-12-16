@@ -269,6 +269,9 @@ class Pico:
     def configure_context(self, window, **options):
         from .context_engine import ContextEngine
         self.context_engine = ContextEngine(self, window, **options)
+        if getattr(self, "allowed_tools", None) is None:
+            self.tools["recover_context"] = self.context_engine.evidence.spec()
+            self.refresh_prefix(force=True)
         return self.context_engine
 
     def prompt(self, user_message):
@@ -276,6 +279,8 @@ class Pico:
         return prompt
 
     def record(self, item):
+        if self.context_engine and item["role"] == "tool":
+            self.context_engine.evidence.attach(item)
         self.session["history"].append(item)
         self.session_path = self.session_store.save(self.session)
 
@@ -582,6 +587,8 @@ class Pico:
 
     def validate_tool(self, name, args):
         """把通用工具校验和 runtime 级额外约束串起来。"""
+        if name == "recover_context" and self.context_engine:
+            return self.context_engine.evidence.validate(args)
         toolkit.validate_tool(self.tool_context(), name, args)
 
     def tool_context(self):

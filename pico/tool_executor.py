@@ -55,6 +55,8 @@ class ToolExecutor:
                 ),
             )
 
+        if agent.context_engine:
+            agent.context_engine.evidence.pending = None
         tool = agent.tools.get(name)
         if tool is None:
             return ToolExecutionResult(
@@ -112,7 +114,9 @@ class ToolExecutor:
         before_snapshot = agent.capture_workspace_snapshot() if tool["risky"] else {}
         after_snapshot = before_snapshot
         try:
-            content = clip(tool["run"](args))
+            raw_output = tool["run"](args)
+            engine = agent.context_engine
+            content = engine.evidence.capture(name, args, raw_output) if engine else clip(raw_output)
             after_snapshot = agent.capture_workspace_snapshot() if tool["risky"] else before_snapshot
             affected_paths, diff_summary = agent.diff_workspace_snapshots(before_snapshot, after_snapshot)
             workspace_changed = bool(affected_paths)
