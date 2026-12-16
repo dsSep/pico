@@ -1,0 +1,288 @@
+{
+  "arms": {
+    "F": {
+      "success": 121,
+      "calls": 338,
+      "compactions": {
+        "ok": 155,
+        "fallback": 20
+      },
+      "category": [
+        25,
+        25,
+        21,
+        24,
+        13,
+        13
+      ],
+      "stale": 0,
+      "wrong_constraint": 0,
+      "recovered": 13,
+      "twice": 12,
+      "tools": 13,
+      "redundant": 0,
+      "inputs": 771413,
+      "outputs": 34187,
+      "cached": 436307,
+      "compact_tokens": 509361,
+      "tokens": 5370.7,
+      "seconds": 1.94,
+      "cny": 0.96116,
+      "per_success": 0.007943,
+      "refreshed": 0,
+      "saved_estimate": 0,
+      "fallback_reasons": {
+        "schema": 5,
+        "JSONDecodeError": 3,
+        "summary too large": 12
+      }
+    },
+    "G": {
+      "success": 131,
+      "calls": 325,
+      "compactions": {
+        "ok": 155,
+        "fallback": 20
+      },
+      "category": [
+        25,
+        25,
+        20,
+        22,
+        25,
+        14
+      ],
+      "stale": 0,
+      "wrong_constraint": 0,
+      "recovered": 0,
+      "twice": 14,
+      "tools": 0,
+      "redundant": 0,
+      "inputs": 754310,
+      "outputs": 33883,
+      "cached": 431831,
+      "compact_tokens": 509235,
+      "tokens": 5254.6,
+      "seconds": 1.93,
+      "cny": 0.9333,
+      "per_success": 0.007124,
+      "refreshed": 25,
+      "saved_estimate": 0,
+      "fallback_reasons": {
+        "schema": 3,
+        "invalid fact": 1,
+        "summary too large": 15,
+        "JSONDecodeError": 1
+      }
+    },
+    "H": {
+      "success": 124,
+      "calls": 337,
+      "compactions": {
+        "ok": 158,
+        "fallback": 17
+      },
+      "category": [
+        25,
+        25,
+        22,
+        25,
+        12,
+        15
+      ],
+      "stale": 0,
+      "wrong_constraint": 0,
+      "recovered": 12,
+      "twice": 15,
+      "tools": 12,
+      "redundant": 0,
+      "inputs": 769132,
+      "outputs": 34882,
+      "cached": 438231,
+      "compact_tokens": 511014,
+      "tokens": 5360.1,
+      "seconds": 2.02,
+      "cny": 0.95839,
+      "per_success": 0.007729,
+      "refreshed": 0,
+      "saved_estimate": 68600,
+      "fallback_reasons": {
+        "schema": 3,
+        "summary too large": 11,
+        "unknown reference": 2,
+        "JSONDecodeError": 1
+      }
+    },
+    "I": {
+      "success": 138,
+      "calls": 325,
+      "compactions": {
+        "ok": 162,
+        "fallback": 13
+      },
+      "category": [
+        25,
+        25,
+        23,
+        24,
+        25,
+        16
+      ],
+      "stale": 0,
+      "wrong_constraint": 0,
+      "recovered": 0,
+      "twice": 17,
+      "tools": 0,
+      "redundant": 0,
+      "inputs": 745308,
+      "outputs": 32971,
+      "cached": 414291,
+      "compact_tokens": 510110,
+      "tokens": 5188.5,
+      "seconds": 1.89,
+      "cny": 0.94237,
+      "per_success": 0.006829,
+      "refreshed": 25,
+      "saved_estimate": 68600,
+      "fallback_reasons": {
+        "schema": 2,
+        "summary too large": 8,
+        "unknown reference": 2,
+        "invalid fact": 1
+      }
+    }
+  },
+  "tests": {
+    "success": {
+      "IF": {
+        "delta": 0.11333333333333334,
+        "p": 0.01171875,
+        "wins": 3,
+        "losses": 0,
+        "mcnemar": 0.25,
+        "ci": [
+          0.04,
+          0.20666666666666667
+        ],
+        "template_p": 0.25,
+        "holm": 0.05859375,
+        "mcnemar_holm": 1,
+        "template_p_holm": 1
+      },
+      "GF": {
+        "delta": 0.06666666666666667,
+        "p": 0.240234375,
+        "wins": 4,
+        "losses": 1,
+        "mcnemar": 0.375,
+        "ci": [
+          -0.020000000000000004,
+          0.16666666666666666
+        ],
+        "template_p": 1,
+        "holm": 0.5859375,
+        "mcnemar_holm": 1,
+        "template_p_holm": 1
+      },
+      "HF": {
+        "delta": 0.02,
+        "p": 0.618896484375,
+        "wins": 2,
+        "losses": 4,
+        "mcnemar": 0.6875,
+        "ci": [
+          -0.05333333333333334,
+          0.09333333333333334
+        ],
+        "template_p": 0.5,
+        "holm": 0.618896484375,
+        "mcnemar_holm": 1,
+        "template_p_holm": 1
+      },
+      "IG": {
+        "delta": 0.04666666666666667,
+        "p": 0.1953125,
+        "wins": 1,
+        "losses": 1,
+        "mcnemar": 1,
+        "ci": [
+          -0.006666666666666667,
+          0.10666666666666667
+        ],
+        "template_p": 0.25,
+        "holm": 0.5859375,
+        "mcnemar_holm": 1,
+        "template_p_holm": 1
+      },
+      "IH": {
+        "delta": 0.09333333333333334,
+        "p": 0.064453125,
+        "wins": 6,
+        "losses": 1,
+        "mcnemar": 0.125,
+        "ci": [
+          0.013333333333333332,
+          0.18666666666666665
+        ],
+        "template_p": 0.5,
+        "holm": 0.2578125,
+        "mcnemar_holm": 0.625,
+        "template_p_holm": 1
+      }
+    },
+    "tokens": {
+      "IF": {
+        "delta": -182.14000000000001,
+        "p": 0.0018640067428350449,
+        "holm": 0.009320033714175224
+      },
+      "GF": {
+        "delta": -116.04666666666667,
+        "p": 0.5291051845997572,
+        "holm": 1
+      },
+      "HF": {
+        "delta": -10.57333333333333,
+        "p": 0.5291051845997572,
+        "holm": 1
+      },
+      "IG": {
+        "delta": -66.09333333333333,
+        "p": 0.026228994131088257,
+        "holm": 0.07868698239326477
+      },
+      "IH": {
+        "delta": -171.56666666666666,
+        "p": 0.010598260909318924,
+        "holm": 0.042393043637275696
+      }
+    },
+    "tools": {
+      "IF": {
+        "delta": -0.08666666666666667,
+        "p": 0.125,
+        "holm": 0.5
+      },
+      "GF": {
+        "delta": -0.08666666666666667,
+        "p": 0.125,
+        "holm": 0.5
+      },
+      "HF": {
+        "delta": -0.006666666666666667,
+        "p": 1,
+        "holm": 1
+      },
+      "IG": {
+        "delta": 0.0,
+        "p": 1,
+        "holm": 1
+      },
+      "IH": {
+        "delta": -0.08,
+        "p": 0.0625,
+        "holm": 0.3125
+      }
+    }
+  }
+}

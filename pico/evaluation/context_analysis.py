@@ -43,9 +43,22 @@ def holm(p):
 
 
 def analyze(rows):
+    profiles = {r.get("profile", "legacy") for r in rows}
+    if len(profiles) != 1 or not profiles <= {"legacy", "repeat", "unique"}:
+        raise ValueError("mixed or unknown profiles")
+    followup = profiles != {"legacy"}
+    arms = "FGHI" if followup else ARMS
+    pairs = ("IF", "GF", "HF", "IG", "IH") if followup else PAIRS
+    if followup:
+        for row in rows:
+            requests = sum(c["compact"] for c in row["calls"])
+            if requests != len(row["compactions"]) or (
+                row["category"] == "twice" and not row["calls"][0]["compact"]
+            ):
+                raise ValueError("missing or unaccounted handoff")
     data = {(r["task"], r["arm"], r["repeat"]): r for r in rows}
-    expected = {(i, a, j) for i in range(30) for a in ARMS for j in range(5)}
-    if len(rows) != 900 or data.keys() != expected:
+    expected = {(i, a, j) for i in range(30) for a in arms for j in range(5)}
+    if len(rows) != len(expected) or data.keys() != expected:
         raise ValueError("incomplete or duplicate trial matrix")
     calls = [c for row in rows for c in row["calls"]]
     if len({c["id"] for c in calls}) != len(calls) or any(
@@ -56,12 +69,12 @@ def analyze(rows):
         raise ValueError("inconsistent task label")
     result = {}
     measures = {}
-    for a in ARMS:
+    for a in arms:
         group = [data[i, a, j] for i in range(30) for j in range(5)]
         calls = [c for r in group for c in r["calls"]]
         n = sum(r["success"] for r in group)
         counts = Counter(x for r in group for x in r["compactions"])
-        cost = sum(c["offpeak"] for c in calls)
+        cost = sum(c["offpeak"] for c in calls) * (2 if followup else 1)
 
         def tokens(c):
             return c["input_tokens"] + c["output_tokens"]
@@ -89,6 +102,14 @@ def analyze(rows):
             cny=round(cost, 5),
             per_success=round(cost / n, 6) if n else None,
         )
+        if followup:
+            result[a].update(
+                refreshed=sum(r["refreshed"] for r in group),
+                saved_estimate=sum(r["folded"] for r in group),
+                fallback_reasons=dict(
+                    Counter(x for r in group for x in r["fallbacks"])
+                ),
+            )
         for r in group:
             r["tokens"] = sum(map(tokens, r["calls"]))
         for metric in ("success", "tokens", "tools"):
@@ -99,7 +120,7 @@ def analyze(rows):
     for metric in ("success", "tokens", "tools"):
         ps = {}
         tests[metric] = {}
-        for pair in PAIRS:
+        for pair in pairs:
             diff = [
                 round(x - y, 6)
                 for x, y in zip(measures[pair[0], metric], measures[pair[1], metric])

@@ -2,6 +2,7 @@
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import random
@@ -70,7 +71,7 @@ class Client:
                 seconds=round(time.monotonic() - start, 3),
                 offpeak=cost,
                 model=data["model"],
-                id=data["id"],
+                id=hashlib.sha256(data["id"].encode()).hexdigest()[:20],
                 timestamp=int(time.time()),
             )
         )
@@ -104,15 +105,22 @@ class Trial(Pico):
                     break
                 prompt = trial
             return prompt, {"prompt_chars": len(prompt)}
-        return super()._build_prompt_and_metadata(user_message, maintain=maintain)
+        prompt, meta = super()._build_prompt_and_metadata(
+            user_message, maintain=maintain
+        )
+        self.refreshes += len(meta.get("refreshed_events", []))
+        self.folded += meta.get("folded_tokens", 0)
+        return prompt, meta
 
     def emit_trace(self, task_state, event, payload=None):
         if event == "compaction_finished":
             self.compressions.append(payload["status"])
+            if payload.get("reason"):
+                self.fallbacks.append(payload["reason"])
         return super().emit_trace(task_state, event, payload)
 
 
-def run(root, task, repeat, arm):
+def run(root, task, repeat, arm, profile="legacy"):
     cat, field = CATEGORIES[task // 5], KEYS[task % 5]
     rng = random.Random(task + 467)
     target, old, factor = rng.sample(range(101, 988), 3)
@@ -130,7 +138,13 @@ def run(root, task, repeat, arm):
         max_depth=0,
     )
     agent.arm, agent.compressions = arm, []
-    engine = agent.configure_context(12800, counter=lambda s: len(s.encode()))
+    agent.fallbacks, agent.refreshes, agent.folded = [], 0, 0
+    engine = agent.configure_context(
+        12800,
+        counter=lambda s: len(s.encode()),
+        refresh_reads=arm in "GI",
+        fold_logs=arm in "HI",
+    )
     agent.context_manager.total_budget = LIMIT
     if arm in "AB":
         agent.context_engine = None
@@ -138,7 +152,7 @@ def run(root, task, repeat, arm):
         engine.maintain = lambda *args: None
     if arm in "ABCD":
         engine.rules = lambda *args: []
-    if arm != "F":
+    if arm not in "FGHI":
         engine.evidence.stale = lambda i: False
     history = agent.session["history"]
 
@@ -152,7 +166,14 @@ def run(root, task, repeat, arm):
         for i in range(count):
             log(
                 f"integration job {i + offset}\n"
-                + ("health check passed for unchanged service. " * 49)
+                + (
+                    "health check passed for unchanged service. " * 49
+                    if profile != "unique"
+                    else "".join(
+                        f"node {offset + i:02d}-{j:03d}: health check passed for service\n"
+                        for j in range(49)
+                    )
+                )
             )
 
     path = root / "policy.json"
@@ -214,8 +235,11 @@ def run(root, task, repeat, arm):
     noise(7 + task % 5)
     start = time.monotonic()
     if cat == "twice":
-        if arm in "DEF":
-            agent.compressions.append(engine.compact()["status"])
+        if arm in "DEFGHI":
+            stage = engine.compact()
+            agent.compressions.append(stage["status"])
+            if stage.get("reason"):
+                agent.fallbacks.append(stage["reason"])
         add("assistant", f"Phase two increment approved: {factor}.")
         target += factor
         noise(7 + task % 5, 12)
@@ -240,6 +264,10 @@ def run(root, task, repeat, arm):
     tools = [x for x in history[count:] if x["role"] == "tool"]
     return dict(
         version=1,
+        profile=profile,
+        refreshed=agent.refreshes,
+        folded=agent.folded,
+        fallbacks=agent.fallbacks,
         task=task,
         category=cat,
         repeat=repeat,
@@ -265,6 +293,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument(
+        "--profile", choices=("legacy", "repeat", "unique"), default="legacy"
+    )
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
@@ -275,20 +306,21 @@ def main():
         if args.output.exists()
         else []
     )
+    if any(row.get("profile", "legacy") != args.profile for row in rows):
+        parser.error("output contains another profile")
+    arms = "ABCDEF" if args.profile == "legacy" else "FGHI"
     spent = sum(c["offpeak"] * 2 for r in rows for c in r["calls"])
     done = {(r["task"], r["repeat"], r["arm"]) for r in rows}
     jobs = []
     rng = random.Random(812)
     for rep in range(5 if args.full else 1):
-        batch = [
-            (t, rep, a) for t in range(0, 30, 1 if args.full else 5) for a in "ABCDEF"
-        ]
+        batch = [(t, rep, a) for t in range(0, 30, 1 if args.full else 5) for a in arms]
         rng.shuffle(batch)
         jobs.extend(x for x in batch if x not in done)
 
     def trial(job):
         with TemporaryDirectory(dir=".") as td:
-            return run(Path(td).resolve(), *job)
+            return run(Path(td).resolve(), *job, profile=args.profile)
 
     with (
         args.output.open("a", encoding="utf8") as stream,
@@ -299,7 +331,7 @@ def main():
             try:
                 row = future.result()
             except Exception as e:
-                print(futures[future], type(e).__name__, str(e)[:100], flush=True)
+                print(futures[future], type(e).__name__, flush=True)
                 continue
             stream.write(json.dumps(row) + "\n")
             stream.flush()

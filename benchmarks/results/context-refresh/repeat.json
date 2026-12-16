@@ -1,0 +1,276 @@
+{
+  "arms": {
+    "F": {
+      "success": 123,
+      "calls": 338,
+      "compactions": {
+        "ok": 153,
+        "fallback": 22
+      },
+      "category": [
+        25,
+        25,
+        21,
+        25,
+        13,
+        14
+      ],
+      "stale": 0,
+      "wrong_constraint": 0,
+      "recovered": 13,
+      "twice": 15,
+      "tools": 13,
+      "redundant": 0,
+      "inputs": 567360,
+      "outputs": 35176,
+      "cached": 328448,
+      "compact_tokens": 358819,
+      "tokens": 4016.9,
+      "seconds": 1.93,
+      "cny": 0.77237,
+      "per_success": 0.006279,
+      "refreshed": 0,
+      "saved_estimate": 0,
+      "fallback_reasons": {
+        "schema": 10,
+        "invalid fact": 1,
+        "summary too large": 11
+      }
+    },
+    "G": {
+      "success": 133,
+      "calls": 325,
+      "compactions": {
+        "ok": 154,
+        "fallback": 21
+      },
+      "category": [
+        25,
+        25,
+        23,
+        21,
+        25,
+        14
+      ],
+      "stale": 0,
+      "wrong_constraint": 0,
+      "recovered": 0,
+      "twice": 14,
+      "tools": 0,
+      "redundant": 0,
+      "inputs": 549473,
+      "outputs": 34377,
+      "cached": 318464,
+      "compact_tokens": 358126,
+      "tokens": 3892.3,
+      "seconds": 1.84,
+      "cny": 0.74977,
+      "per_success": 0.005637,
+      "refreshed": 25,
+      "saved_estimate": 0,
+      "fallback_reasons": {
+        "schema": 3,
+        "invalid fact": 6,
+        "JSONDecodeError": 1,
+        "summary too large": 11
+      }
+    },
+    "H": {
+      "success": 144,
+      "calls": 194,
+      "compactions": {
+        "ok": 25
+      },
+      "category": [
+        25,
+        25,
+        25,
+        25,
+        19,
+        25
+      ],
+      "stale": 0,
+      "wrong_constraint": 0,
+      "recovered": 19,
+      "twice": 0,
+      "tools": 19,
+      "redundant": 0,
+      "inputs": 223074,
+      "outputs": 6460,
+      "cached": 158843,
+      "compact_tokens": 45643,
+      "tokens": 1530.2,
+      "seconds": 0.77,
+      "cny": 0.1865,
+      "per_success": 0.001295,
+      "refreshed": 0,
+      "saved_estimate": 3447401,
+      "fallback_reasons": {}
+    },
+    "I": {
+      "success": 150,
+      "calls": 175,
+      "compactions": {
+        "ok": 25
+      },
+      "category": [
+        25,
+        25,
+        25,
+        25,
+        25,
+        25
+      ],
+      "stale": 0,
+      "wrong_constraint": 0,
+      "recovered": 0,
+      "twice": 0,
+      "tools": 0,
+      "redundant": 0,
+      "inputs": 203703,
+      "outputs": 6037,
+      "cached": 139004,
+      "compact_tokens": 45682,
+      "tokens": 1398.3,
+      "seconds": 0.68,
+      "cny": 0.18325,
+      "per_success": 0.001222,
+      "refreshed": 25,
+      "saved_estimate": 3090875,
+      "fallback_reasons": {}
+    }
+  },
+  "tests": {
+    "success": {
+      "IF": {
+        "delta": 0.18,
+        "p": 0.00048828125,
+        "wins": 5,
+        "losses": 0,
+        "mcnemar": 0.0625,
+        "ci": [
+          0.09333333333333332,
+          0.28
+        ],
+        "template_p": 0.25,
+        "holm": 0.00244140625,
+        "mcnemar_holm": 0.3125,
+        "template_p_holm": 1
+      },
+      "GF": {
+        "delta": 0.06666666666666667,
+        "p": 0.301513671875,
+        "wins": 4,
+        "losses": 2,
+        "mcnemar": 0.6875,
+        "ci": [
+          -0.03333333333333333,
+          0.17333333333333334
+        ],
+        "template_p": 0.75,
+        "holm": 0.60302734375,
+        "mcnemar_holm": 1,
+        "template_p_holm": 1
+      },
+      "HF": {
+        "delta": 0.14,
+        "p": 0.01513671875,
+        "wins": 4,
+        "losses": 1,
+        "mcnemar": 0.375,
+        "ci": [
+          0.04,
+          0.24666666666666667
+        ],
+        "template_p": 0.25,
+        "holm": 0.04541015625,
+        "mcnemar_holm": 1,
+        "template_p_holm": 1
+      },
+      "IG": {
+        "delta": 0.11333333333333333,
+        "p": 0.00390625,
+        "wins": 3,
+        "losses": 0,
+        "mcnemar": 0.25,
+        "ci": [
+          0.04666666666666666,
+          0.18666666666666665
+        ],
+        "template_p": 0.25,
+        "holm": 0.015625,
+        "mcnemar_holm": 1,
+        "template_p_holm": 1
+      },
+      "IH": {
+        "delta": 0.04,
+        "p": 0.5,
+        "wins": 2,
+        "losses": 0,
+        "mcnemar": 0.5,
+        "ci": [
+          0.0,
+          0.1
+        ],
+        "template_p": 1,
+        "holm": 0.60302734375,
+        "mcnemar_holm": 1,
+        "template_p_holm": 1
+      }
+    },
+    "tokens": {
+      "IF": {
+        "delta": -2618.64,
+        "p": 1.862645149230957e-09,
+        "holm": 9.313225746154785e-09
+      },
+      "GF": {
+        "delta": -124.57333333333334,
+        "p": 0.2621222734451294,
+        "holm": 0.2621222734451294
+      },
+      "HF": {
+        "delta": -2486.68,
+        "p": 1.862645149230957e-09,
+        "holm": 9.313225746154785e-09
+      },
+      "IG": {
+        "delta": -2494.0666666666666,
+        "p": 1.862645149230957e-09,
+        "holm": 9.313225746154785e-09
+      },
+      "IH": {
+        "delta": -131.96,
+        "p": 0.064453125,
+        "holm": 0.12890625
+      }
+    },
+    "tools": {
+      "IF": {
+        "delta": -0.08666666666666667,
+        "p": 0.125,
+        "holm": 0.5
+      },
+      "GF": {
+        "delta": -0.08666666666666667,
+        "p": 0.125,
+        "holm": 0.5
+      },
+      "HF": {
+        "delta": 0.04,
+        "p": 0.5,
+        "holm": 1
+      },
+      "IG": {
+        "delta": 0.0,
+        "p": 1,
+        "holm": 1
+      },
+      "IH": {
+        "delta": -0.12666666666666668,
+        "p": 0.0625,
+        "holm": 0.3125
+      }
+    }
+  }
+}
