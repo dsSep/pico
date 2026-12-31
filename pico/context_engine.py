@@ -339,8 +339,20 @@ class ContextEngine:
                 if not selected and self.history[index]["role"] == "tool":
                     sizes = (480, 240, 120, 60, 48)
                 for size in sizes:
-                    candidate = excerpt(line, size)
-                    if budget.count(render([candidate, *selected])) <= budget.limit:
+                    candidate = (
+                        self.tool_excerpt(index, line, size, request)
+                        if size >= 240
+                        else excerpt(line, size)
+                    )
+                    # A provider tokenizer can charge more for the diagnostic
+                    # even when its UTF-8 excerpt is shorter. Keep the old option.
+                    cost = budget.count(render([candidate, *selected]))
+                    if cost > budget.limit and budget.counter and size >= 240:
+                        original = excerpt(line, size)
+                        if original != candidate:
+                            candidate = original
+                            cost = budget.count(render([candidate, *selected]))
+                    if cost <= budget.limit:
                         line = candidate
                         break
                 else:

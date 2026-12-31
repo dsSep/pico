@@ -162,3 +162,42 @@ def test_reselect_after_resume_without_running_shell_again(tmp_path):
     engine.history[0]["content"] = "removed"
     assert "ERROR cache_limit 121" not in engine.build("cache_limit")[0]
     run.assert_called_once()
+
+
+@pytest.mark.parametrize("spare", [128, 300, 550])
+@pytest.mark.parametrize("count", [80, 220])
+@pytest.mark.parametrize("mode", ["unique", "repeated", "expensive"])
+def test_latest_result_under_pressure(spare, count, mode):
+    agent = SimpleNamespace(
+        max_new_tokens=512,
+        session={"history": []},
+        prefix="SYSTEM",
+        workspace=SimpleNamespace(project_docs={}),
+        feature_enabled=lambda _: False,
+        redact_text=str,
+        capture_workspace_snapshot=dict,
+    )
+    engine = ContextEngine(agent, 4096)
+    target = "ERROR cache_limit expected 121"
+    padding = "".join(f"job {i:04d} status good\n" for i in range(count))
+    if mode == "repeated":
+        padding = "job status unchanged\n" * count
+    if mode == "expensive":
+        engine.budget.counter = lambda s: len(s) + 900 * s.count(target)
+    event = {"role": "tool", "name": "run_shell", "args": {"command": "pytest"}}
+    event["content"] = engine.evidence.capture(
+        "run_shell", event["args"], padding + target + "\n" + padding + "FAIL_END"
+    )
+    engine.evidence.attach(event)
+    engine.history.append(event)
+    fixed = "SYSTEM\n\nCurrent user request:\ncache_limit "
+    request = "cache_limit " + "a" * (engine.budget.limit - len(fixed) - spare)
+    prompt, meta = engine.build(request, auto=True)
+    assert "FAIL_END" in prompt and "[0 run_shell]" in prompt
+    assert prompt.endswith(request) and meta["input_estimate"] <= meta["input_limit"]
+    if mode == "expensive":
+        assert target not in prompt
+        if spare >= 300:
+            assert "pytest" in prompt
+    elif spare >= 300:
+        assert target in prompt
