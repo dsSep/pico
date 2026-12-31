@@ -115,6 +115,15 @@ def analyze(rows):
         if profiles == {"handoff"}:
             if any(len(r["audit"]) != len(r["compactions"]) for r in group):
                 raise ValueError("incomplete audit")
+            if all("source_retained" in row for row in rows):
+                for row in group:
+                    if (row["source_retained"] is None) != (row["retained"] is None):
+                        raise ValueError("inconsistent retention denominator")
+                result[a]["source_retained"] = sum(
+                    r["source_retained"] is True for r in group
+                )
+            elif any("source_retained" in row for row in rows):
+                raise ValueError("mixed retention protocols")
             result[a].update(
                 retained=sum(r["retained"] is True for r in group),
                 checked=sum(r["retained"] is not None for r in group),

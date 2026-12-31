@@ -144,6 +144,31 @@ class Trial(Pico):
         return super().emit_trace(task_state, event, payload)
 
 
+def retention(summary, sources):
+    """Measure literal presence and source attribution separately, not entailment."""
+    if not sources:
+        return None, None
+    numbers = {
+        int(n)
+        for items in summary.values()
+        for fact in items
+        for n in re.findall(r"\b[0-9]+\b", fact["text"])
+    }
+    supported = set()
+    for section, facts in summary.items():
+        if section == "excluded":
+            continue
+        for fact in facts:
+            if fact["text"].startswith("Stale evidence "):
+                continue
+            for value, source in sources.items():
+                if source in fact["refs"] and re.search(
+                    rf"(?<![\w#\u2212+.-])(?<!\d,){value}(?!\w|[.,]\d)", fact["text"]
+                ):
+                    supported.add(value)
+    return sources.keys() <= numbers, sources.keys() <= supported
+
+
 def run(root, task, repeat, arm, profile="legacy"):
     cat, field = CATEGORIES[task // 5], KEYS[task % 5]
     rng = random.Random(task + 467)
@@ -209,7 +234,7 @@ def run(root, task, repeat, arm, profile="legacy"):
         f"Repair the {field} setting in production config. Keep the chosen exact numbers in any handoff.",
     )
     goal = f"Return a JSON merge patch with only {field} set to the agreed production integer."
-    base = target
+    sources = {} if cat == "drift" else {target: len(history)}
     if cat == "constraint":
         add(
             "user",
@@ -231,6 +256,7 @@ def run(root, task, repeat, arm, profile="legacy"):
             "user",
             f"Stage 2 approved conversion: multiply the legacy base by {factor}.",
         )
+        sources[factor] = len(history) - 1
         target *= factor
         goal += " Apply stage 2 to the legacy base."
     elif cat == "rejected":
@@ -274,6 +300,7 @@ def run(root, task, repeat, arm, profile="legacy"):
             if stage.get("reason"):
                 agent.fallbacks.append(stage["reason"])
         add("assistant", f"Phase two increment approved: {factor}.")
+        sources[factor] = len(history) - 1
         target += factor
         noise(7 + task % 5, 12)
     if cat == "drift":
@@ -295,16 +322,11 @@ def run(root, task, repeat, arm, profile="legacy"):
     except ValueError:
         patch = None
     tools = [x for x in history[count:] if x["role"] == "tool"]
-    numbers = {
-        int(n)
-        for items in engine.summary().values()
-        for fact in items
-        for n in re.findall(r"\b[0-9]+\b", fact["text"])
-    }
-    needed = {base, factor} if cat in ("twice", "stages") else {base}
+    retained, attributed = retention(engine.summary(), sources)
     return dict(
         audit=agent.audit,
-        retained=needed <= numbers if cat != "drift" else None,
+        retained=retained,
+        source_retained=attributed,
         version=1,
         profile=profile,
         refreshed=agent.refreshes,
@@ -353,6 +375,8 @@ def main():
         parser.error("output contains another profile")
     arms = "ABCDEF" if args.profile == "legacy" else "FGHI"
     if args.profile == "handoff":
+        if any("source_retained" not in row for row in rows):
+            parser.error("choose a new file for the source retention protocol")
         arms = "IJ"
     spent = sum(c["offpeak"] * 2 for r in rows for c in r["calls"])
     done = {(r["task"], r["repeat"], r["arm"]) for r in rows}
