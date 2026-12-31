@@ -69,7 +69,23 @@ class Evidence:
             return
         seen = set()
         attempts = 0
-        for i in sorted(refs, reverse=True):
+        # A checkpoint may cite only the recovery event. Resolve one hop to
+        # the recorded source before applying read permissions and path limits.
+        sources = set(refs)
+        for index in refs:
+            if not 0 <= index < len(self.engine.history):
+                continue
+            event = self.engine.history[index]
+            source = event.get("derived_from")
+            if (
+                event.get("role") == "tool"
+                and event.get("name") == "recover_context"
+                and type(source) is int
+                and 0 <= source < index
+                and event.get("args", {}).get("event") == source
+            ):
+                sources.add(source)
+        for i in sorted(sources, reverse=True):
             if not 0 <= i < len(self.engine.history):
                 continue
             item = self.engine.history[i]

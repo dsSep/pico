@@ -96,3 +96,32 @@ def test_fold_before_summary_never_mutates_source(tmp_path):
     assert "FAIL_END" in prompt and meta["folded_tokens"] > 0
     assert agent.session["history"][0]["content"] == body
     assert not agent.model_client.prompts
+
+
+@pytest.mark.parametrize("refs", [[0], [1], [0, 1]])
+def test_refresh_after_recovery_checkpoint(tmp_path, refs):
+    agent = make(tmp_path)
+    engine = agent.context_engine
+    path = tmp_path / "file.txt"
+    previous(agent, path)
+    path.write_text("first\nold value")
+    args = {"event": 0}
+    recovered = engine.evidence.recover(args)
+    assert "old value" in recovered
+    agent.record(
+        {"role": "tool", "name": "recover_context", "args": args, "content": recovered}
+    )
+    with pytest.raises(ValueError, match="invalid evidence"):
+        engine.evidence.recover({"event": 1})
+    engine.state.update(
+        cursor=2, summary={"goal": [{"text": "old value", "refs": refs}]}
+    )
+    path.write_text("private first line\nnew value")
+    prompt, meta = engine.build("continue", auto=True)
+    assert "old value" not in prompt and "private first line" not in prompt
+    assert meta["refreshed_events"] == [0] and prompt.count("new value") == 1
+    agent.tools.pop("read_file")
+    blocked, meta = engine.build("continue", auto=True)
+    assert not meta["refreshed_events"]
+    assert "new value" not in blocked and "old value" not in blocked
+    assert not agent.model_client.prompts
