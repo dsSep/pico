@@ -390,12 +390,12 @@ class ContextEngine:
         recent.reverse()
         return recent, clipped
 
-    def build(self, request, auto=False):
+    def build(self, request, auto=False, *, suffix=""):
         # A rebuild shares the two-read allowance and cannot request a second summary.
         slots = iter(range(2))
-        return self._assemble(request, auto, slots)
+        return self._assemble(request, auto, slots, suffix)
 
-    def _assemble(self, request, auto, slots, attempt=None):
+    def _assemble(self, request, auto, slots, suffix, attempt=None):
         self.evidence.cache.clear()
         budget = self.budget
         current = next(
@@ -410,7 +410,7 @@ class ContextEngine:
             current = None
         rules, constraint_count = self.rule_views(current)
         fixed, workspace = self.baseline(current, rules)
-        end = "Current user request:\n" + request
+        end = "Current user request:\n" + request + suffix
         # Inherit only the search terms for a standalone continuation. Keep the
         # actual user message, rules and memory query unchanged.
         selection = request
@@ -480,7 +480,7 @@ class ContextEngine:
         if auto and attempt is None:
             decision, attempt = self.maintain(events, pressure / budget.limit)
             if attempt and attempt.get("evidence_changed"):
-                return self._assemble(request, auto, slots, attempt)
+                return self._assemble(request, auto, slots, suffix, attempt)
         events = [
             (i, line)
             for i, line in events

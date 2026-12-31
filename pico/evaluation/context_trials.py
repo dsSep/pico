@@ -108,7 +108,7 @@ class Trial(Pico):
             raise ValueError("read policy.json only")
         super().validate_tool(name, args)
 
-    def _build_prompt_and_metadata(self, user_message, *, maintain=False):
+    def _build_prompt_and_metadata(self, user_message, *, maintain=False, suffix=""):
         if self.arm == "A":
             events = self.session["history"]
             prompt = self.prefix + "\nCurrent user request:\n" + user_message
@@ -120,12 +120,13 @@ class Trial(Pico):
                     + "\nCurrent user request:\n"
                     + user_message
                 )
-                if len(trial.encode()) > LIMIT:
+                if len((trial + suffix).encode()) > LIMIT:
                     break
                 prompt = trial
+            prompt += suffix
             return prompt, {"prompt_chars": len(prompt)}
         prompt, meta = super()._build_prompt_and_metadata(
-            user_message, maintain=maintain
+            user_message, maintain=maintain, suffix=suffix
         )
         self.refreshes += len(meta.get("refreshed_events", []))
         self.folded += meta.get("folded_tokens", 0)

@@ -316,13 +316,16 @@ class Pico:
         _, metadata = self._build_prompt_and_metadata(user_message)
         return metadata
 
-    def _build_prompt_and_metadata(self, user_message, *, maintain=False):
+    def _build_prompt_and_metadata(self, user_message, *, maintain=False, suffix=""):
         refresh = self.refresh_prefix()
         self.resume_state = self.evaluate_resume_state()
         if self.context_engine:
-            prompt, metadata = self.context_engine.build(str(user_message), auto=maintain)
+            prompt, metadata = self.context_engine.build(str(user_message), auto=maintain, suffix=suffix)
         else:
             prompt, metadata = self.context_manager.build(user_message)
+            prompt += suffix
+            if suffix:
+                metadata["prompt_chars"] = len(prompt)
         # 这里把“这轮 prompt 是怎么拼出来的”连同缓存相关状态一起记下来，
         # 后面 trace/report 才能解释清楚：为什么这一轮 prefix 变了、缓存有没有命中。
         metadata.update(
