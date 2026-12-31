@@ -281,10 +281,19 @@ class ContextEngine:
             budget.check(render([]))
         selected = []
         clipped = 0
-        for _, line in reversed(events):
+        for index, line in reversed(events):
             if budget.count(render([line, *selected])) > budget.limit:
-                line = excerpt(line, 480)
-                if budget.count(render([line, *selected])) > budget.limit:
+                # Try shorter excerpts only for the newest tool reply. Count the
+                # rendered prompt each time, including multibyte text and markers.
+                sizes = (480,)
+                if not selected and self.history[index]["role"] == "tool":
+                    sizes = (480, 240, 120, 60, 48)
+                for size in sizes:
+                    candidate = excerpt(line, size)
+                    if budget.count(render([candidate, *selected])) <= budget.limit:
+                        line = candidate
+                        break
+                else:
                     break
                 clipped += 1
             selected.insert(0, line)
