@@ -167,6 +167,42 @@ class ContextEngine:
             result.append((index, f"[{index} {label}] {excerpt(args, 500)}\n{content}"))
         return result
 
+    def current_decisions(self, data):
+        """Hide literal user assignments superseded by a later user assignment."""
+        if not self.adaptive_handoff:
+            return data
+        sources = {}
+        for pos, fact in enumerate(data.get("decisions", [])):
+            refs = fact["refs"]
+            key = self.setting_key(fact["text"])
+            if key is None or len(refs) != 1 or not 0 <= refs[0] < len(self.history):
+                continue
+            source = self.history[refs[0]]
+            if source["role"] == "user" and source["content"].strip() == fact["text"]:
+                sources[pos] = (key, refs[0])
+        if not sources:
+            return data
+        latest = {}
+        for index in range(
+            len(self.history) - 1, min(i for _, i in sources.values()), -1
+        ):
+            event = self.history[index]
+            if event["role"] == "user":
+                key = self.setting_key(event["content"])
+                if key is not None:
+                    latest.setdefault(key, index)
+        hidden = {
+            pos for pos, (key, ref) in sources.items() if latest.get(key, ref) > ref
+        }
+        if not hidden:
+            return data
+        return {
+            **data,
+            "decisions": [
+                f for i, f in enumerate(data["decisions"]) if i not in hidden
+            ],
+        }
+
     def summary(self):
         def current(fact):
             stale = [i for i in fact["refs"] if self.evidence.stale(i)]
@@ -179,7 +215,9 @@ class ContextEngine:
 
         return {
             k: [current(fact) for fact in items]
-            for k, items in self.state.get("summary", {}).items()
+            for k, items in self.current_decisions(
+                self.state.get("summary", {})
+            ).items()
         }
 
     def summary_text(self, summary=None):

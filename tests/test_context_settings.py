@@ -117,3 +117,77 @@ def test_settings_are_case_sensitive_and_allow_horizontal_whitespace():
     assert update(engine)["carried_facts"] == 3
     assert engine.setting_key("host=two words") is None
     assert engine.setting_key("key=123 tms") is None
+
+
+def test_change_hides_stale_value_before_next_compaction():
+    engine = checkpoint()
+    stored = json.dumps(engine.state["summary"])
+    engine.history.append({"role": "user", "content": "timeout=999 ms"})
+    prompt, _ = engine.build("timeout=999 ms")
+    assert "timeout=347 ms" not in prompt
+    assert prompt.count("timeout=999 ms") == 1
+    assert all(v in prompt for v in VALUES if "timeout" not in v)
+    assert json.dumps(engine.state["summary"]) == stored
+
+
+def test_model_repeating_old_value_cannot_commit_it_again():
+    # Both assignments must be in the payload for both references to be valid.
+    engine = checkpoint([*VALUES, "timeout=999 ms"])
+    result = engine.attempt
+    assert result["status"] == "ok"
+    assert "347" not in json.dumps(engine.state["summary"])
+    assert "999" in engine.build("continue")[0]
+    assert result["superseded_facts"] == 1
+    assert result["summary_size"] == engine.budget.count(
+        json.dumps(engine.state["summary"], ensure_ascii=False, separators=(",", ":"))
+    )
+
+
+def test_old_value_does_not_reappear_on_failed_summary():
+    engine = checkpoint()
+    engine.history.append({"role": "user", "content": "timeout=999 ms"})
+    engine.agent.model_client = FakeModelClient(["{}"])
+    cursor = engine.state["cursor"]
+    assert engine.compact()["status"] == "fallback"
+    assert engine.state["cursor"] == cursor
+    assert "347" not in engine.build("continue")[0]
+    assert "347" not in engine.agent.model_client.prompts[0]
+
+
+def test_tool_output_cannot_cancel_a_user_setting():
+    engine = checkpoint()
+    engine.history.append(
+        {"role": "tool", "name": "search", "content": "timeout=999 ms"}
+    )
+    assert "347" in engine.summary_text()
+
+
+def test_hidden_reference_cannot_be_reused_by_the_model():
+    engine = checkpoint()
+    engine.history.append({"role": "user", "content": "timeout=999 ms"})
+    engine.history.append({"role": "tool", "name": "search", "content": "log" * 350})
+    engine.agent.model_client = FakeModelClient(
+        [
+            json.dumps(
+                {
+                    "goal": [fact(0, "configure")],
+                    "next": [fact(7, "test")],
+                    "decisions": [fact(2, VALUES[1]), fact(6, "timeout=999 ms")],
+                }
+            )
+        ]
+    )
+    result = engine.compact()
+    assert (result["status"], result["reason"]) == ("fallback", "unknown reference")
+    assert "347" not in engine.build("continue")[0]
+
+
+def test_only_literal_user_decisions_are_filtered():
+    engine = checkpoint()
+    engine.state["summary"]["decisions"].append(fact(5, "timeout=from-tool"))
+    engine.state["summary"]["excluded"] = [fact(2, VALUES[1])]
+    engine.history.append({"role": "user", "content": "timeout=999 ms"})
+    data = engine.summary()
+    assert fact(2, VALUES[1]) not in data["decisions"]
+    assert fact(5, "timeout=from-tool") in data["decisions"]
+    assert data["excluded"] == [fact(2, VALUES[1])]

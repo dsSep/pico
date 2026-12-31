@@ -202,6 +202,9 @@ def handoff(engine, events, focus):
     if engine.adaptive_handoff:
         data, repairs = normalize(raw, allowed)
         engine.attempt["repairs"] = repairs
+        original_count = len(data["decisions"])
+        data = engine.current_decisions(data)
+        engine.attempt["superseded_facts"] = original_count - len(data["decisions"])
         size = budget.count(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     else:
         data = validate(raw, allowed)
