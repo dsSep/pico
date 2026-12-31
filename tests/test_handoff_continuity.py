@@ -99,7 +99,8 @@ def test_budget_prefers_valid_new_summary_over_optional_decision():
     assert engine.state["cursor"] == 4
 
 
-def test_automatic_handoff_after_resume():
+@pytest.mark.parametrize("saved", [0, 1, 2])
+def test_automatic_handoff_after_resume(saved):
     old, _ = replay("timeout=347", rounds=1)
     agent = old.agent
     agent.session = agent.session_store.save.call_args.args[0]
@@ -118,9 +119,51 @@ def test_automatic_handoff_after_resume():
             )
         ]
     )
+    for _ in range(saved):
+        engine.history.append({"role": "user", "content": "continue"})
     prompt, meta = engine.build("continue", auto=True)
     assert meta["compaction"]["status"] == "ok"
     assert meta["compaction"]["carried_facts"] == 1
     assert engine.state["cursor"] == 4 and prompt.count("timeout=347") == 1
     assert meta["input_estimate"] <= meta["input_limit"]
     assert len(agent.model_client.prompts) == 1
+
+
+@pytest.mark.parametrize("section", ["decisions", "excluded"])
+@pytest.mark.parametrize(
+    "message", ["继续", " 请继续。 ", "continue", "Please proceed!"]
+)
+def test_continuation_preserves_user_fact(section, message):
+    engine, snapshots = replay("timeout=347 ms", section, correction=message)
+    assert all(
+        data[section] == [{"text": "timeout=347 ms", "refs": [1]}]
+        for data, _ in snapshots
+    )
+    assert engine.build("continue")[0].count("timeout=347 ms") == 1
+
+
+@pytest.mark.parametrize(
+    "message", ["继续，但改成 999", "continue with timeout=999", "proceed?"]
+)
+def test_not_a_pure_continuation(message):
+    engine, _ = replay("timeout=347 ms", correction=message)
+    assert "347" not in engine.summary_text()
+
+
+def test_saved_continuations_do_not_hide_a_correction():
+    engine, _ = replay("timeout=347 ms", rounds=1)
+    for text in ["change timeout to 999", "continue", "继续"]:
+        engine.history.append({"role": "user", "content": text})
+    engine.history.append({"role": "tool", "name": "search", "content": "z" * 1000})
+    engine.agent.model_client = FakeModelClient(
+        [
+            json.dumps(
+                {
+                    "goal": [{"text": "configure service", "refs": [0]}],
+                    "next": [{"text": "verify", "refs": [6]}],
+                }
+            )
+        ]
+    )
+    assert engine.compact()["status"] == "ok"
+    assert "347" not in engine.summary_text()

@@ -219,6 +219,11 @@ class ContextEngine:
         """Choose log lines locally without copying historical text into instructions."""
         if focus.strip() or not self.adaptive_handoff:
             return focus
+        index = self.latest_user_instruction(continuing=continuing)
+        return self.history[index]["content"] if index is not None else ""
+
+    def latest_user_instruction(self, *, continuing):
+        """Find the last user turn that says more than just 'continue'."""
         # An explicit continuation may cross a committed checkpoint. Consult
         # only original user messages, never model-generated facts or tool text.
         cursor = self.state["cursor"]
@@ -230,9 +235,9 @@ class ContextEngine:
                 continue
             text = event["content"]
             if not CONTINUATION.fullmatch(text.strip()):
-                return text
+                return index
             continuing = True
-        return ""
+        return None
 
     def compact(self, focus=""):
         from .compactor import compact

@@ -213,15 +213,12 @@ def handoff(engine, events, focus):
 
 
 def carry_user_fact(engine, summary, before, manual):
-    """Restore only an omitted verbatim decision from the latest user turn."""
+    """Restore only an omitted verbatim decision from the latest substantive user turn."""
     previous = engine.state.get("summary", {})
     if not previous.get("decisions") and not previous.get("excluded"):
         return summary
     history = engine.history
-    latest = next(
-        (i for i in reversed(range(len(history))) if history[i]["role"] == "user"),
-        None,
-    )
+    latest = engine.latest_user_instruction(continuing=True)
     if latest is None or any(
         latest in fact["refs"] for items in summary.values() for fact in items
     ):
