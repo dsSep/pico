@@ -44,11 +44,13 @@ def holm(p):
 
 def analyze(rows):
     profiles = {r.get("profile", "legacy") for r in rows}
-    if len(profiles) != 1 or not profiles <= {"legacy", "repeat", "unique"}:
+    if len(profiles) != 1 or not profiles <= {"legacy", "repeat", "unique", "handoff"}:
         raise ValueError("mixed or unknown profiles")
     followup = profiles != {"legacy"}
     arms = "FGHI" if followup else ARMS
     pairs = ("IF", "GF", "HF", "IG", "IH") if followup else PAIRS
+    if profiles == {"handoff"}:
+        arms, pairs = "IJ", ("JI",)
     if followup:
         for row in rows:
             requests = sum(c["compact"] for c in row["calls"])
@@ -108,6 +110,18 @@ def analyze(rows):
                 saved_estimate=sum(r["folded"] for r in group),
                 fallback_reasons=dict(
                     Counter(x for r in group for x in r["fallbacks"])
+                ),
+            )
+        if profiles == {"handoff"}:
+            if any(len(r["audit"]) != len(r["compactions"]) for r in group):
+                raise ValueError("incomplete audit")
+            result[a].update(
+                retained=sum(r["retained"] is True for r in group),
+                checked=sum(r["retained"] is not None for r in group),
+                repaired=sum(
+                    bool(x["repairs"]) and status == "ok"
+                    for r in group
+                    for x, status in zip(r["audit"], r["compactions"])
                 ),
             )
         for r in group:

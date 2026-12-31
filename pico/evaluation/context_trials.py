@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import random
+import re
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +27,13 @@ spent = 0.0
 CAP = 12.0
 
 
+class TrialStopped(Exception):
+    """Fatal run-wide error. Do not convert it into a model fallback."""
+
+
+STOP = threading.Event()
+
+
 class Client:
     def __init__(self):
         self.calls = []
@@ -32,6 +41,8 @@ class Client:
 
     def complete(self, prompt, max_new_tokens, **kwargs):
         global spent
+        if STOP.is_set():
+            raise TrialStopped("trial stopped")
         prompt = prompt.replace(str(self.root), "/fixture")
         assert len(prompt.encode()) <= LIMIT
         payload = dict(
@@ -51,10 +62,17 @@ class Client:
         )
         with LOCK:
             if spent >= CAP:
-                raise RuntimeError("experiment cap")
+                STOP.set()
+                raise TrialStopped("experiment cap")
         start = time.monotonic()
-        with urllib.request.urlopen(request, timeout=70) as response:
-            data = json.load(response)
+        try:
+            with urllib.request.urlopen(request, timeout=70) as response:
+                data = json.load(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 402, 403, 404):
+                STOP.set()
+                raise TrialStopped(f"provider HTTP {exc.code}") from None
+            raise
         usage = data["usage"]
         hit = usage.get("prompt_cache_hit_tokens", 0)
         inp, out = usage["prompt_tokens"], usage["completion_tokens"]
@@ -114,6 +132,12 @@ class Trial(Pico):
 
     def emit_trace(self, task_state, event, payload=None):
         if event == "compaction_finished":
+            self.audit.append(
+                {
+                    key: payload.get(key)
+                    for key in ("summary_limit", "summary_size", "repairs", "cursor")
+                }
+            )
             self.compressions.append(payload["status"])
             if payload.get("reason"):
                 self.fallbacks.append(payload["reason"])
@@ -138,12 +162,14 @@ def run(root, task, repeat, arm, profile="legacy"):
         max_depth=0,
     )
     agent.arm, agent.compressions = arm, []
+    agent.audit = []
     agent.fallbacks, agent.refreshes, agent.folded = [], 0, 0
     engine = agent.configure_context(
         12800,
         counter=lambda s: len(s.encode()),
-        refresh_reads=arm in "GI",
-        fold_logs=arm in "HI",
+        refresh_reads=arm in "GIJ",
+        adaptive_handoff=arm == "J",
+        fold_logs=arm in "HIJ",
     )
     agent.context_manager.total_budget = LIMIT
     if arm in "AB":
@@ -152,7 +178,7 @@ def run(root, task, repeat, arm, profile="legacy"):
         engine.maintain = lambda *args: None
     if arm in "ABCD":
         engine.rules = lambda *args: []
-    if arm not in "FGHI":
+    if arm not in "FGHIJ":
         engine.evidence.stale = lambda i: False
     history = agent.session["history"]
 
@@ -168,7 +194,7 @@ def run(root, task, repeat, arm, profile="legacy"):
                 f"integration job {i + offset}\n"
                 + (
                     "health check passed for unchanged service. " * 49
-                    if profile != "unique"
+                    if profile not in ("unique", "handoff")
                     else "".join(
                         f"node {offset + i:02d}-{j:03d}: health check passed for service\n"
                         for j in range(49)
@@ -183,6 +209,7 @@ def run(root, task, repeat, arm, profile="legacy"):
         f"Repair the {field} setting in production config. Keep the chosen exact numbers in any handoff.",
     )
     goal = f"Return a JSON merge patch with only {field} set to the agreed production integer."
+    base = target
     if cat == "constraint":
         add(
             "user",
@@ -235,8 +262,14 @@ def run(root, task, repeat, arm, profile="legacy"):
     noise(7 + task % 5)
     start = time.monotonic()
     if cat == "twice":
-        if arm in "DEFGHI":
+        if arm in "DEFGHIJ":
             stage = engine.compact()
+            agent.audit.append(
+                {
+                    key: stage.get(key)
+                    for key in ("summary_limit", "summary_size", "repairs", "cursor")
+                }
+            )
             agent.compressions.append(stage["status"])
             if stage.get("reason"):
                 agent.fallbacks.append(stage["reason"])
@@ -262,7 +295,16 @@ def run(root, task, repeat, arm, profile="legacy"):
     except ValueError:
         patch = None
     tools = [x for x in history[count:] if x["role"] == "tool"]
+    numbers = {
+        int(n)
+        for items in engine.summary().values()
+        for fact in items
+        for n in re.findall(r"\b[0-9]+\b", fact["text"])
+    }
+    needed = {base, factor} if cat in ("twice", "stages") else {base}
     return dict(
+        audit=agent.audit,
+        retained=needed <= numbers if cat != "drift" else None,
         version=1,
         profile=profile,
         refreshed=agent.refreshes,
@@ -294,11 +336,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--live", action="store_true")
     parser.add_argument(
-        "--profile", choices=("legacy", "repeat", "unique"), default="legacy"
+        "--profile", choices=("legacy", "repeat", "unique", "handoff"), default="legacy"
     )
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
+    STOP.clear()
     if not args.live:
         parser.error("use --live to bill DeepSeek")
     rows = (
@@ -309,6 +352,8 @@ def main():
     if any(row.get("profile", "legacy") != args.profile for row in rows):
         parser.error("output contains another profile")
     arms = "ABCDEF" if args.profile == "legacy" else "FGHI"
+    if args.profile == "handoff":
+        arms = "IJ"
     spent = sum(c["offpeak"] * 2 for r in rows for c in r["calls"])
     done = {(r["task"], r["repeat"], r["arm"]) for r in rows}
     jobs = []
@@ -326,10 +371,24 @@ def main():
         args.output.open("a", encoding="utf8") as stream,
         concurrent.futures.ThreadPoolExecutor(args.workers) as pool,
     ):
+        # Complete a single real job before scheduling the parallel batch.
+        if jobs:
+            first = jobs.pop(0)
+            try:
+                row = trial(first)
+            except TrialStopped as exc:
+                raise SystemExit(str(exc)) from None
+            stream.write(json.dumps(row) + "\n")
+            stream.flush()
+            done.add(first)
         futures = {pool.submit(trial, job): job for job in jobs}
         for future in concurrent.futures.as_completed(futures):
             try:
                 row = future.result()
+            except TrialStopped as exc:
+                for pending in futures:
+                    pending.cancel()
+                raise SystemExit(str(exc)) from None
             except Exception as e:
                 print(futures[future], type(e).__name__, flush=True)
                 continue
@@ -338,6 +397,9 @@ def main():
             done.add(futures[future])
             if len(done) % 30 == 0:
                 print(len(done), round(spent, 3), flush=True)
+
+    if any(job not in done for job in jobs):
+        raise SystemExit("Incomplete run. Resume with the same output file.")
 
 
 if __name__ == "__main__":
