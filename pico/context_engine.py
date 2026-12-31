@@ -14,6 +14,10 @@ from .log_focus import (
 from .token_budget import TokenBudget, excerpt
 
 SEPARATOR = "\n\n"
+CONTINUATION = re.compile(
+    r"(?:(?:请)?继续|(?:please\s+)?(?:continue|proceed)|go\s+on)[.!。！]?",
+    re.IGNORECASE,
+)
 RULE = re.compile(
     r"禁止|不得|不能|不允许|不要|必须|务必|保持|仅限|\b(never|must|keep|only|do not|don't)\b",
     re.IGNORECASE,
@@ -213,7 +217,9 @@ class ContextEngine:
         for index in reversed(range(self.state["cursor"], len(self.history))):
             event = self.history[index]
             if event["role"] == "user":
-                return event["content"]
+                text = event["content"]
+                if not CONTINUATION.fullmatch(text.strip()):
+                    return text
         return ""
 
     def compact(self, focus=""):
@@ -384,7 +390,12 @@ class ContextEngine:
         rules, constraint_count = self.rule_views(current)
         fixed, workspace = self.baseline(current, rules)
         end = "Current user request:\n" + request
-        events = self.events(request)
+        # Inherit only the search terms for a standalone continuation. Keep the
+        # actual user message, rules and memory query unchanged.
+        selection = request
+        if self.adaptive_handoff and CONTINUATION.fullmatch(request.strip()):
+            selection = self.handoff_focus("") or request
+        events = self.events(selection)
         # Keep the current user event eligible as a source for compaction, but render it once.
         optional = ["Workspace:\n" + workspace, *self.optional(request)]
 
@@ -412,7 +423,7 @@ class ContextEngine:
             events = [
                 (
                     i,
-                    self.tool_excerpt(i, line, 1200, request)
+                    self.tool_excerpt(i, line, 1200, selection)
                     if self.history[i]["role"] == "tool" and pos < len(events) - 2
                     else line,
                 )
@@ -462,7 +473,7 @@ class ContextEngine:
         if summary:
             fixed.append(summary)
             budget.check(render([]))
-        selected, clipped = self.select_recent(events, request, render)
+        selected, clipped = self.select_recent(events, selection, render)
         retained = len(selected)
         for part in optional:
             if budget.count(render([part, *selected])) > budget.limit:
@@ -470,7 +481,7 @@ class ContextEngine:
             if budget.count(render([part, *selected])) <= budget.limit:
                 selected.insert(0, part)
         recovered, shortened = self.fill_diagnostics(
-            events, retained, selected, request, render
+            events, retained, selected, selection, render
         )
         prompt = render(selected)
         budget.check(prompt)
