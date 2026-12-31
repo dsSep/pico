@@ -281,6 +281,10 @@ def build_arg_parser():
     )
     parser.add_argument("--refresh-reads", action="store_true",
                         help="With --context-window, re-read up to two small changed files before inference.")
+    parser.add_argument(
+        "--context-encoding", choices=("o200k_base", "cl100k_base"),
+        help="Count rendered input using tiktoken. Requires --context-window and a matching model encoding.",
+    )
     parser.add_argument("--context-window", type=int, default=None,
                         help="Enable token budgeting and model-assisted compaction for this window size.")
     parser.add_argument("prompt", nargs="*", help="Optional one-shot prompt.")
@@ -318,10 +322,27 @@ def build_arg_parser():
 
 def main(argv=None):
     args = build_arg_parser().parse_args(argv)
+    counter = None
+    if args.context_encoding:
+        if args.context_window is None:
+            print("--context-encoding requires --context-window", file=sys.stderr)
+            return 2
+        from .token_budget import encoding_counter
+
+        try:
+            counter = encoding_counter(args.context_encoding)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     agent = build_agent(args)
     if args.context_window is not None:
         try:
-            agent.configure_context(args.context_window, refresh_reads=args.refresh_reads, notify=lambda text: print(text, file=sys.stderr))
+            agent.configure_context(
+                args.context_window,
+                counter=counter,
+                refresh_reads=args.refresh_reads,
+                notify=lambda text: print(text, file=sys.stderr),
+            )
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2

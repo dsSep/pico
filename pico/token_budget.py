@@ -11,6 +11,28 @@ _DENSE = re.compile(
 _DENSE_FLOOR = 0.75
 
 
+def encoding_counter(name):
+    """Load only on explicit opt-in. Treat special-looking user text as ordinary data."""
+    try:
+        import tiktoken
+    except ImportError as exc:
+        raise ValueError(
+            "--context-encoding requires tiktoken. Install with pip install tiktoken."
+        ) from exc
+
+    try:
+        encoding = tiktoken.get_encoding(name)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError(
+            f"Cannot load {name}. Check the tiktoken version and vocabulary cache."
+        ) from exc
+
+    def count(text):
+        return len(encoding.encode_ordinary(text))
+
+    return count
+
+
 class TokenBudget:
     def __init__(self, window, output, counter=None):
         self.window = int(window)

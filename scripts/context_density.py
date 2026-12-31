@@ -55,13 +55,9 @@ def replay(rows, kind, window, count, exact):
 def main():
     import sys
 
-    import tiktoken
+    from pico.token_budget import encoding_counter
 
-    encoding = tiktoken.get_encoding(sys.argv[1] if len(sys.argv) > 1 else "o200k_base")
-
-    def count(text):
-        return len(encoding.encode_ordinary(text))
-
+    count = encoding_counter(sys.argv[1] if len(sys.argv) > 1 else "o200k_base")
     rows = list(samples())
     print("kind window actual limit estimated retained exact_retained")
     totals = [0, 0, 0, 0]
