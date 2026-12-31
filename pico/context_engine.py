@@ -4,6 +4,7 @@ import json
 import re
 
 from .context_evidence import Evidence
+from .log_focus import focused_excerpt
 from .token_budget import TokenBudget, excerpt
 
 RULE = re.compile(
@@ -158,6 +159,13 @@ class ContextEngine:
                     omitted -= 1
         return best, omitted
 
+    def tool_excerpt(self, index, line, size, focus):
+        if self.adaptive_handoff and 0 <= index < len(self.history):
+            item = self.history[index]
+            if item["role"] == "tool" and item.get("name") == "run_shell":
+                return focused_excerpt(line, size, focus)
+        return excerpt(line, size)
+
     def compact(self, focus=""):
         from .compactor import compact
 
@@ -260,7 +268,7 @@ class ContextEngine:
             events = [
                 (
                     i,
-                    excerpt(line, 1200)
+                    self.tool_excerpt(i, line, 1200, request)
                     if self.history[i]["role"] == "tool" and pos < len(events) - 2
                     else line,
                 )

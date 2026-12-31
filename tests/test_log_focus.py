@@ -1,0 +1,132 @@
+"""Replay the first handoff with an oracle that can only quote visible evidence."""
+
+import json
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from pico.context_engine import ContextEngine
+
+
+def replay(count, target, auto, stale=False, adaptive=True):
+    diagnostics = [
+        "FAILED test_timeout_ms expected 347 got 12",
+        "AssertionError: cache_limit expected 191 got 31",
+        "ERROR queue_size expected 864 got 11",
+        "失败 批量大小 预期 673 实际 23",
+    ]
+    focus = ["test_timeout_ms", "cache_limit", "queue_size", "批量大小"][target]
+    request = f"inspect {focus}"
+    needle = diagnostics[target]
+    prompts = []
+
+    def complete(prompt, limit):
+        prompts.append(prompt)
+        return json.dumps(
+            {
+                "completed": [],
+                "excluded": [],
+                "decisions": [],
+                "blockers": [],
+                "goal": [{"text": "investigate", "refs": [0]}],
+                "next": [
+                    {"text": needle if needle in prompt else "retry", "refs": [1]}
+                ],
+            }
+        )
+
+    snapshot = {}
+    agent = SimpleNamespace(
+        max_new_tokens=512,
+        session={"history": [{"role": "user", "content": request}]},
+        prefix="SYSTEM",
+        workspace=SimpleNamespace(project_docs={}),
+        feature_enabled=lambda _: False,
+        model_client=SimpleNamespace(complete=complete),
+        current_task_state=None,
+        session_store=Mock(),
+        redact_text=lambda s: s.replace("TOKEN_PRIVATE", "MASKED"),
+        capture_workspace_snapshot=lambda: snapshot,
+    )
+    engine = ContextEngine(agent, 8192, adaptive_handoff=adaptive)
+    padding = "".join(f"job {i:04d} status good\n" for i in range(count))
+    body = (
+        "exit_code: 1\n"
+        + padding
+        + "\n".join(diagnostics)
+        + " TOKEN_PRIVATE\n"
+        + padding
+        + "END_OF_LOG"
+    )
+    event = {"role": "tool", "name": "run_shell", "args": {"command": "pytest"}}
+    event["content"] = engine.evidence.capture("run_shell", event["args"], body)
+    engine.evidence.attach(event)
+    engine.history.append(event)
+    if stale:
+        snapshot["config"] = "modified"
+    if auto:
+        for i in range(2):
+            engine.history.append(
+                {"role": "tool", "name": "search", "content": str(i) + "z" * 3000}
+            )
+    original = deepcopy(engine.history)
+    if auto:
+        _, meta = engine.build(request, auto=True)
+        attempt = meta["compaction"]
+    else:
+        attempt = engine.compact(request)
+    assert attempt and (
+        attempt["status"] == "ok" or (stale and attempt.get("reason") == "no gain")
+    )
+    assert engine.history == original and len(prompts) == 1
+    assert "TOKEN_PRIVATE" not in prompts[0]
+    assert engine.budget.count(prompts[0]) <= engine.budget.limit
+    if not stale:
+        assert "exit_code: 1" in prompts[0] and "END_OF_LOG" in prompts[0]
+    return needle, prompts[0], engine.summary_text()
+
+
+@pytest.mark.parametrize("count", [80])
+@pytest.mark.parametrize("target", range(4))
+@pytest.mark.parametrize("auto", [False, True])
+def test_first_handoff(count, target, auto):
+    needle, prompt, summary = replay(count, target, auto)
+    assert needle in prompt and needle in summary
+
+
+@pytest.mark.parametrize("auto", [False, True])
+def test_never_reintroduce_stale_log(auto):
+    needle, prompt, summary = replay(220, 0, auto, stale=True)
+    assert needle not in prompt and needle not in summary
+
+
+@pytest.mark.parametrize(
+    "focus", ["", "inspect other_limit", "ERROR", "cache_limit_v2"]
+)
+def test_no_overlap_uses_original_excerpt(focus):
+    from pico.log_focus import focused_excerpt
+    from pico.token_budget import excerpt
+
+    body = "a" * 1600 + "\nERROR cache_limit bad\n" + "b" * 1700
+    assert focused_excerpt(body, 1200, focus) == excerpt(body, 1200)
+
+
+def test_keep_most_specific_failure_and_bound_utf8_cost():
+    from pico.log_focus import focused_excerpt
+    from pico.token_budget import excerpt
+
+    body = (
+        "a" * 1600
+        + "\nERROR cache_limit elsewhere\nERROR cache_limit test_sync 预期 31\n"
+        + "b" * 1700
+    )
+    result = focused_excerpt(body, 1200, "Error in test_sync cache_limit")
+    assert "预期 31" in result and "elsewhere" not in result
+    assert len(result.encode()) <= len(excerpt(body, 1200).encode())
+
+
+def test_legacy_control_unchanged():
+    needle, prompt, summary = replay(80, 1, False, adaptive=False)
+    assert needle not in prompt and needle not in summary
