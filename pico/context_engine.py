@@ -47,6 +47,14 @@ def fold_log(text):
     return "".join(result)
 
 
+def parse_constraints(text):
+    return tuple(
+        line.strip()
+        for line in re.split(r"(?<=[。！？])\s*|(?<=[.!?])\s+|\n", text)
+        if RULE.search(line)
+    )
+
+
 class ContextEngine:
     def __init__(
         self,
@@ -64,6 +72,7 @@ class ContextEngine:
         self.evidence = Evidence(self)
         self.last = {}
         self.cooldown = 0
+        self._rule_cache = {}
         self.refresh_reads = refresh_reads
         self.fold_logs = fold_logs
         self.adaptive_handoff = adaptive_handoff
@@ -81,24 +90,35 @@ class ContextEngine:
             self.state["pins"].append(text)
             self.agent.session_store.save(self.agent.session)
 
-    def rules(self, exclude=None):
-        # Only user-authored sentences can become rules. Later user corrections win.
+    def rule_views(self, exclude=None):
+        """Return prompt rules and the full count from one pass over user messages."""
         rules = list(self.state["pins"])
+        excluded = ()
+        active = {}
         for index, event in enumerate(self.history):
-            if index == exclude:
+            if event["role"] != "user":
                 continue
-            if event["role"] == "user":
-                rules.extend(
-                    line.strip()
-                    for line in re.split(
-                        r"(?<=[。！？])\s*|(?<=[.!?])\s+|\n", event["content"]
-                    )
-                    if RULE.search(line)
-                )
-        # A -> B -> A must end with A, even after exact duplicate removal.
+            text = event["content"]
+            parsed = self._rule_cache.get(text)
+            if parsed is None:
+                parsed = parse_constraints(text)
+                self._rule_cache[text] = parsed
+            active[text] = parsed
+            if index == exclude:
+                excluded = parsed
+            else:
+                rules.extend(parsed)
+        # Drop entries for edited or removed messages. Pins and exclusions are
+        # resolved each time, so neither is cached in the session.
+        self._rule_cache = active
         ignored = set(self.state.get("ignored", []))
         latest_first = dict.fromkeys(reversed(rules))
-        return [rule for rule in reversed(latest_first) if rule not in ignored]
+        visible = [rule for rule in reversed(latest_first) if rule not in ignored]
+        additional = set(excluded).difference(ignored, latest_first)
+        return visible, len(visible) + len(additional)
+
+    def rules(self, exclude=None):
+        return self.rule_views(exclude)[0]
 
     def events(self, focus=""):
         result = []
@@ -199,14 +219,15 @@ class ContextEngine:
         self.cooldown = len(self.history) + (4 if result["status"] == "fallback" else 2)
         return result
 
-    def baseline(self, current):
+    def baseline(self, current, rules=None):
         # Keep tool instructions and AGENTS.md fixed. Fit other project prose later.
         prefix, _, workspace = self.agent.prefix.partition("Workspace:\n")
         parts = [prefix.rstrip()]
         for path, body in self.agent.workspace.project_docs.items():
             if path.endswith("AGENTS.md"):
                 parts.append(path + "\n" + body)
-        rules = self.rules(current)
+        if rules is None:
+            rules = self.rules(current)
         if rules:
             parts.append(
                 "Earlier user constraints (latest user corrections override):\n"
@@ -342,7 +363,8 @@ class ContextEngine:
         )
         if current is not None and self.history[current]["content"] != request:
             current = None
-        fixed, workspace = self.baseline(current)
+        rules, constraint_count = self.rule_views(current)
+        fixed, workspace = self.baseline(current, rules)
         end = "Current user request:\n" + request
         events = self.events(request)
         # Keep the current user event eligible as a source for compaction, but render it once.
@@ -452,7 +474,7 @@ class ContextEngine:
             "omitted_summary_facts": omitted,
             "count_method": "tokenizer" if budget.counter else "estimated",
             "cursor": self.state["cursor"],
-            "constraint_count": len(self.rules()),
+            "constraint_count": constraint_count,
         }
         return prompt, dict(self.last)
 

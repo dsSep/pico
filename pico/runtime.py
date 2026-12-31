@@ -782,6 +782,7 @@ class Pico:
         self.session.pop("context_v2", None)
         if self.context_engine:
             self.context_engine.cooldown = 0
+            self.context_engine._rule_cache.clear()
             self.context_engine.last = {}
         self.session.pop("checkpoints", None)
         self._ensure_session_shape()

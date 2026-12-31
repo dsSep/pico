@@ -198,7 +198,7 @@ def run(root, task, repeat, arm, profile="legacy"):
     if arm in "ABC":
         engine.maintain = lambda *args: None
     if arm in "ABCD":
-        engine.rules = lambda *args: []
+        engine.rule_views = lambda *args: ([], 0)
     if arm not in "FGHIJ":
         engine.evidence.stale = lambda i: False
     history = agent.session["history"]
