@@ -87,3 +87,44 @@ def test_reset_discards_parsed_text(tmp_path):
     assert engine.rules() == ["Keep old_id."]
     agent.reset()
     assert engine._rule_cache == {} and engine.rules() == []
+
+
+def test_reset_between_tool_and_record_does_not_attach_old_evidence(tmp_path):
+    (tmp_path / "old.txt").write_text("OLD_EVIDENCE")
+    agent = Pico(
+        FakeModelClient([]),
+        WorkspaceContext.build(tmp_path),
+        SessionStore(tmp_path / ".pico/sessions"),
+    )
+    engine = agent.configure_context(16384)
+    engine.build("OLD_REQUEST")
+    agent.run_tool("read_file", {"path": "old.txt"})
+    assert engine.evidence.pending is not None
+    agent.reset()
+    agent.record({"role": "tool", "name": "search", "args": {}, "content": "new"})
+    assert "evidence" not in engine.history[0]
+    assert engine.minimum == "" and not engine.evidence.cache
+
+
+@pytest.mark.parametrize("mismatch", ["tool", "args", "content", "skipped"])
+def test_pending_evidence_bound_to_original_result(tmp_path, mismatch):
+    (tmp_path / "old.txt").write_text("OLD_EVIDENCE")
+    agent = Pico(
+        FakeModelClient([]),
+        WorkspaceContext.build(tmp_path),
+        SessionStore(tmp_path / ".pico/sessions"),
+    )
+    engine = agent.configure_context(16384)
+    args = {"path": "old.txt"}
+    reply = engine.evidence.capture("read_file", args, "old")
+    event = {"role": "tool", "name": "read_file", "args": dict(args), "content": reply}
+    if mismatch == "tool":
+        event["name"] = "search"
+    if mismatch == "args":
+        event["args"]["path"] = "new.txt"
+    if mismatch == "content":
+        event["content"] = "updated"
+    if mismatch == "skipped":
+        engine.evidence.capture("search", {}, "new")
+    engine.evidence.attach(event)
+    assert "evidence" not in event and engine.evidence.pending is None

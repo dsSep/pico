@@ -70,12 +70,20 @@ class ContextEngine:
         self.budget = TokenBudget(window, agent.max_new_tokens, counter)
         self.notify = notify or (lambda msg: None)
         self.evidence = Evidence(self)
-        self.last = {}
-        self.cooldown = 0
-        self._rule_cache = {}
+        self.reset()
         self.refresh_reads = refresh_reads
         self.fold_logs = fold_logs
         self.adaptive_handoff = adaptive_handoff
+
+    def reset(self):
+        """Discard session-local data, preserving configured tools and model budget."""
+        self.evidence.pending = None
+        self.evidence.cache.clear()
+        self.last = {}
+        self.minimum = ""
+        self.attempt = {}
+        self.cooldown = 0
+        self._rule_cache = {}
 
     @property
     def state(self):

@@ -25,22 +25,30 @@ class Evidence:
         self.cache = {}
 
     def capture(self, name, args, result, *, snapshot=None):
+        self.pending = None
         text = self.agent.redact_text(str(result))
         if name in ("read_file", "patch_file", "write_file", "run_shell"):
             path = args.get("path") if name != "run_shell" else None
-            self.pending = {
+            evidence = {
                 "path": path,
                 "digest": signature(self.agent, path, snapshot=snapshot),
                 "body": excerpt(text, 32768),
                 "truncated": len(text) > 32768,
             }
+            self.pending = (name, dict(args), evidence)
         return excerpt(text, 3800)
 
     def attach(self, event):
         if self.pending:
-            event["evidence"] = self.pending
+            name, args, evidence = self.pending
             self.pending = None
-        elif event.get("name") == "recover_context":
+            if (
+                event.get("name") == name
+                and event.get("args") == args
+                and event.get("content") == excerpt(evidence["body"], 3800)
+            ):
+                event["evidence"] = evidence
+        if event.get("name") == "recover_context":
             ref = event["args"].get("event")
             if type(ref) is int and 0 <= ref < len(self.engine.history):
                 event["derived_from"] = ref
