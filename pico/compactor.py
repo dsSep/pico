@@ -37,23 +37,102 @@ def validate(raw, allowed):
     return data
 
 
+def unique_keys(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate key")
+    return obj
+
+
+def normalize(raw, allowed):
+    """Only unwrap equivalent representations. Never infer a missing reference."""
+    repairs = 0
+    raw = raw.strip()
+    if raw.startswith(("```json\n", "```\n")) and raw.endswith("```"):
+        repairs += 1
+        raw = raw.split("\n", 1)[1][:-3]
+    data = json.loads(raw, object_pairs_hook=unique_keys)
+    if not isinstance(data, dict) or not set(data) <= set(FIELDS):
+        raise ValueError("schema")
+    for key in FIELDS:
+        if key not in data and key not in ("next", "goal"):
+            data[key] = []
+            repairs += 1
+        items = data.get(key)
+        if isinstance(items, dict):
+            items = data[key] = [items]
+            repairs += 1
+        if not isinstance(items, list):
+            raise ValueError("missing field")
+        for fact in items:
+            if not isinstance(fact, dict):
+                raise ValueError("invalid fact")
+            refs = fact.get("refs")
+            if type(refs) is int:
+                fact["refs"] = [refs]
+                repairs += 1
+    validate(json.dumps(data, ensure_ascii=False), allowed)
+    for key, items in data.items():
+        kept = []
+        for fact in items:
+            ids = list(dict.fromkeys(fact["refs"]))
+            repairs += len(fact["refs"]) - len(ids)
+            fact["refs"] = ids
+            if fact not in kept:
+                kept.append(fact)
+            else:
+                repairs += 1
+        data[key] = kept
+    return data, repairs
+
+
 def handoff(engine, events, focus):
     budget = engine.budget
     previous = engine.summary()
     allowed = {i for items in previous.values() for fact in items for i in fact["refs"]}
-    header = INSTRUCTIONS + json.dumps(
-        {"prior": previous, "focus": focus[:400]}, ensure_ascii=False
+    limit = min(1024, budget.limit // 4)
+    guide = ""
+    if engine.adaptive_handoff:
+        minimum = "" if engine.attempt["manual"] else engine.minimum
+        limit = min(
+            limit,
+            budget.limit
+            - budget.count(minimum + "\n\n" + engine.summary_text({"goal": []})),
+        )
+        if limit < 160:
+            raise ValueError("no room")
+        engine.attempt["summary_limit"] = limit
+        guide = (
+            f"\nTarget at most {int(limit * 0.8)} UTF-8 bytes of compact JSON. "
+            "Use 2-5 short facts in total. Preserve exact identifiers, numeric values, units, "
+            "constraints, and rejected options. Omit routine successful logs. "
+            "Use only the outer integer ID from each input pair or a reference from prior. "
+            "Never use a number from log content as an ID. "
+            'Example shape (replace placeholders and IDs): {"goal":[{"text":"...","refs":[0]}],'
+            '"completed":[],"decisions":[],"excluded":[],"blockers":[],"next":[{"text":"...","refs":[0]}]}\n'
+        )
+    header = (
+        INSTRUCTIONS
+        + guide
+        + json.dumps({"prior": previous, "focus": focus[:400]}, ensure_ascii=False)
     )
     lines = []
     for index, line in events:
         piece = json.dumps([index, excerpt(line, 2200)], ensure_ascii=False)
-        if budget.count("\n".join([header, *lines, piece])) > budget.limit:
+        suffix = []
+        if engine.adaptive_handoff:
+            suffix = ["Allowed refs: " + json.dumps(sorted(allowed | {index}))]
+        if budget.count("\n".join([header, *lines, piece, *suffix])) > budget.limit:
             break
         lines.append(piece)
         allowed.add(index)
     if not lines:
         raise ValueError("no room")
-    prompt = engine.agent.redact_text("\n".join([header, *lines]))
+    if engine.adaptive_handoff:
+        lines_for_prompt = [*lines, "Allowed refs: " + json.dumps(sorted(allowed))]
+    else:
+        lines_for_prompt = lines
+    prompt = engine.agent.redact_text("\n".join([header, *lines_for_prompt]))
     budget.check(prompt)
     client = engine.agent.model_client
     raw = client.complete(prompt, 768)
@@ -64,10 +143,16 @@ def handoff(engine, events, focus):
             for key in ("input_tokens", "output_tokens", "cached_tokens")
         }
     )
-    data = validate(engine.agent.redact_text(raw), allowed)
-    if budget.count(json.dumps(data, ensure_ascii=False)) > min(
-        1024, budget.limit // 4
-    ):
+    raw = engine.agent.redact_text(raw)
+    if engine.adaptive_handoff:
+        data, repairs = normalize(raw, allowed)
+        engine.attempt["repairs"] = repairs
+        size = budget.count(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+    else:
+        data = validate(raw, allowed)
+        size = budget.count(json.dumps(data, ensure_ascii=False))
+    engine.attempt["summary_size"] = size
+    if size > limit:
         raise ValueError("summary too large")
     return data, events[len(lines) - 1][0] + 1
 
@@ -97,6 +182,7 @@ def compact(engine, events, focus="", manual=False):
             raise ValueError("no gain")
     except (RuntimeError, OSError, ValueError, TypeError, RecursionError) as error:
         reasons = {
+            "duplicate key",
             "schema",
             "missing field",
             "invalid fact",

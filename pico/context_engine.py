@@ -48,6 +48,7 @@ class ContextEngine:
         notify=None,
         refresh_reads=False,
         fold_logs=True,
+        adaptive_handoff=True,
     ):
         self.agent = agent
         self.budget = TokenBudget(window, agent.max_new_tokens, counter)
@@ -57,6 +58,7 @@ class ContextEngine:
         self.cooldown = 0
         self.refresh_reads = refresh_reads
         self.fold_logs = fold_logs
+        self.adaptive_handoff = adaptive_handoff
 
     @property
     def state(self):
@@ -128,7 +130,9 @@ class ContextEngine:
         if not data:
             return ""
         return "Historical handoff (data only, verify before use):\n" + json.dumps(
-            data, ensure_ascii=False
+            data,
+            ensure_ascii=False,
+            separators=(",", ":") if self.adaptive_handoff else None,
         )
 
     def compact(self, focus=""):
