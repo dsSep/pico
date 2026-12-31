@@ -1,5 +1,6 @@
 """Compare full recounting with built-in tokenizers. Run python -m scripts.context_recount."""
 
+import random
 from statistics import median
 from time import perf_counter
 from types import SimpleNamespace
@@ -57,6 +58,17 @@ def measure(encoding, counter, rows, summary):
     return result
 
 
+def verify_joins(count):
+    rng = random.Random(32)
+    alphabet = "a9!.[]<>\n\t\r /\u0300\u4e2d\u6587\u3000\u00a0\U0001f600"
+    for _ in range(3000):
+        left = "".join(rng.choices(alphabet, k=rng.randint(1, 60)))
+        left += rng.choice(["\n", "\n\n"])
+        right = rng.choice(["[", "Current user request:", "Allowed refs: "])
+        right += "".join(rng.choices(alphabet, k=30))
+        assert count(left) + count(right) == count(left + right), (left, right)
+
+
 def main():
     import tiktoken
 
@@ -64,6 +76,7 @@ def main():
     for name in ("o200k_base", "cl100k_base"):
         encoding = tiktoken.get_encoding(name)
         fast = encoding_counter(name)
+        verify_joins(fast)
 
         def full(text, enc=encoding):
             return len(enc.encode_ordinary(text))
