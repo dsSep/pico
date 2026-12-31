@@ -350,19 +350,23 @@ class ContextEngine:
         budget = self.budget
         recent = []
         clipped = 0
-        byte_count = 0 if budget.counter else len(render([]).encode("utf8"))
+        base = "" if budget.counter else render([])
+        byte_count = len(base.encode("utf8"))
+        dense = budget.dense_bytes(base)
 
         def try_add(line):
-            nonlocal byte_count
+            nonlocal byte_count, dense
             if budget.counter:
                 # Tokenizer merges can cross boundaries, so count the whole prompt.
                 if budget.count(render([line, *reversed(recent)])) > budget.limit:
                     return False
             else:
                 total = byte_count + len(line.encode("utf8")) + len(SEPARATOR)
-                if budget.estimate_bytes(total) > budget.limit:
+                added = budget.dense_bytes(line)
+                if budget.estimate_bytes(total, dense + added) > budget.limit:
                     return False
                 byte_count = total
+                dense += added
             recent.append(line)
             return True
 

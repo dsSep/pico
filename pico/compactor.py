@@ -96,8 +96,10 @@ def pack_events(engine, header, events, focus, allowed):
     # Sorting changes the order, not the UTF-8 size of the integer list.
     if not budget.counter:
         total = len(header.encode("utf8"))
+        dense = budget.dense_bytes(header)
         if engine.adaptive_handoff:
             total += 1 + len(references(allowed))
+            dense += budget.dense_bytes(references(allowed))
     for index, line in events:
         clipped = engine.tool_excerpt(index, line, 2200, focus)
         piece = json.dumps([index, clipped], ensure_ascii=False)
@@ -108,9 +110,11 @@ def pack_events(engine, header, events, focus, allowed):
             cost = budget.count("\n".join(parts))
         else:
             total += 1 + len(piece.encode("utf8"))
+            dense += budget.dense_bytes(piece)
             if engine.adaptive_handoff and index not in allowed:
                 total += len(str(index)) + (2 if allowed else 0)
-            cost = budget.estimate_bytes(total)
+                dense += budget.dense_bytes(str(index))
+            cost = budget.estimate_bytes(total, dense)
         if cost > budget.limit:
             break
         lines.append(piece)

@@ -1,6 +1,14 @@
 """Count the complete rendered input, including separators, before each request."""
 
+import re
 from math import ceil
+
+# Runs containing digits include timestamps, hex IDs and encoded tool payloads.
+# Anchor the start so a long alphabetic string is scanned only once.
+_DENSE = re.compile(
+    r"(?<![a-zA-Z0-9+/_:])(?=[a-zA-Z0-9+/_:]{4})[a-zA-Z+/_:]*[0-9][a-zA-Z0-9+/_:]*"
+)
+_DENSE_FLOOR = 0.75
 
 
 class TokenBudget:
@@ -18,10 +26,18 @@ class TokenBudget:
         if self.counter:
             return self.counter(text)
         # Conservative cold start for byte-level BPE. Calibrate on provider usage.
-        return self.estimate_bytes(len(text.encode("utf8")))
+        return self.estimate_bytes(len(text.encode("utf8")), self.dense_bytes(text))
 
-    def estimate_bytes(self, length):
-        return ceil(length * self.scale)
+    def dense_bytes(self, text):
+        if self.scale >= _DENSE_FLOOR:
+            return 0
+        return sum(m.end() - m.start() for m in _DENSE.finditer(text))
+
+    def estimate_bytes(self, length, dense=0):
+        # Round only once after adding all chunks, including separators.
+        return ceil(
+            (length - dense) * self.scale + dense * max(self.scale, _DENSE_FLOOR)
+        )
 
     def observe(self, text, actual):
         # Usage is optional telemetry. A malformed value must not lose a completed answer.
