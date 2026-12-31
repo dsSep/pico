@@ -7,6 +7,7 @@ from .context_evidence import Evidence
 from .log_focus import can_shorten, focus_terms, focused_excerpt, historical_diagnostics
 from .token_budget import TokenBudget, excerpt
 
+SEPARATOR = "\n\n"
 RULE = re.compile(
     r"禁止|不得|不能|不允许|不要|必须|务必|保持|仅限|\b(never|must|keep|only|do not|don't)\b",
     re.IGNORECASE,
@@ -283,6 +284,51 @@ class ContextEngine:
         selected[offset:offset] = [added[i] for i in sorted(added)]
         return sorted(added), shortened
 
+    def select_recent(self, events, request, render):
+        """Pack a contiguous suffix. Apply calibration once to the total bytes."""
+        budget = self.budget
+        recent = []
+        clipped = 0
+        byte_count = 0 if budget.counter else len(render([]).encode("utf8"))
+
+        def try_add(line):
+            nonlocal byte_count
+            if budget.counter:
+                # Tokenizer merges can cross boundaries, so count the whole prompt.
+                if budget.count(render([line, *reversed(recent)])) > budget.limit:
+                    return False
+            else:
+                total = byte_count + len(line.encode("utf8")) + len(SEPARATOR)
+                if budget.estimate_bytes(total) > budget.limit:
+                    return False
+                byte_count = total
+            recent.append(line)
+            return True
+
+        for index, line in reversed(events):
+            if try_add(line):
+                continue
+            sizes = (480,)
+            if not recent and self.history[index]["role"] == "tool":
+                sizes = (480, 240, 120, 60, 48)
+            for size in sizes:
+                candidate = (
+                    self.tool_excerpt(index, line, size, request)
+                    if size >= 240
+                    else excerpt(line, size)
+                )
+                if try_add(candidate):
+                    break
+                if budget.counter and size >= 240:
+                    original = excerpt(line, size)
+                    if original != candidate and try_add(original):
+                        break
+            else:
+                break
+            clipped += 1
+        recent.reverse()
+        return recent, clipped
+
     def build(self, request, auto=False):
         self.evidence.cache.clear()
         budget = self.budget
@@ -303,7 +349,7 @@ class ContextEngine:
         optional = ["Workspace:\n" + workspace, *self.optional(request)]
 
         def render(lines):
-            return "\n\n".join([*fixed, *lines, end])
+            return SEPARATOR.join([*fixed, *lines, end])
 
         budget.check(render([]))
         visible = [line for i, line in events if i != current]
@@ -376,36 +422,7 @@ class ContextEngine:
         if summary:
             fixed.append(summary)
             budget.check(render([]))
-        selected = []
-        clipped = 0
-        for index, line in reversed(events):
-            if budget.count(render([line, *selected])) > budget.limit:
-                # Try shorter excerpts only for the newest tool reply. Count the
-                # rendered prompt each time, including multibyte text and markers.
-                sizes = (480,)
-                if not selected and self.history[index]["role"] == "tool":
-                    sizes = (480, 240, 120, 60, 48)
-                for size in sizes:
-                    candidate = (
-                        self.tool_excerpt(index, line, size, request)
-                        if size >= 240
-                        else excerpt(line, size)
-                    )
-                    # A provider tokenizer can charge more for the diagnostic
-                    # even when its UTF-8 excerpt is shorter. Keep the old option.
-                    cost = budget.count(render([candidate, *selected]))
-                    if cost > budget.limit and budget.counter and size >= 240:
-                        original = excerpt(line, size)
-                        if original != candidate:
-                            candidate = original
-                            cost = budget.count(render([candidate, *selected]))
-                    if cost <= budget.limit:
-                        line = candidate
-                        break
-                else:
-                    break
-                clipped += 1
-            selected.insert(0, line)
+        selected, clipped = self.select_recent(events, request, render)
         retained = len(selected)
         for part in optional:
             if budget.count(render([part, *selected])) > budget.limit:

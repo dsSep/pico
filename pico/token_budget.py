@@ -18,7 +18,10 @@ class TokenBudget:
         if self.counter:
             return self.counter(text)
         # Conservative cold start for byte-level BPE. Calibrate on provider usage.
-        return ceil(len(text.encode("utf8")) * self.scale)
+        return self.estimate_bytes(len(text.encode("utf8")))
+
+    def estimate_bytes(self, length):
+        return ceil(length * self.scale)
 
     def observe(self, text, actual):
         if not self.counter and actual and text:
