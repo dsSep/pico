@@ -71,13 +71,23 @@ class Evidence:
             self.cache[path] = signature(self.agent, path)
         return not self.cache[path] or self.cache[path] != evidence["digest"]
 
-    def refresh(self, refs):
+    def changed_during_handoff(self):
+        """Recheck only sources consulted while preparing this handoff."""
+        changed = any(
+            signature(self.agent, path) != digest for path, digest in self.cache.items()
+        )
+        if changed:
+            self.cache.clear()
+        return changed
+
+    def refresh(self, refs, slots=None):
         """Revalidate only prior reads. Never replay commands, writes or arbitrary paths."""
         tool = self.agent.tools.get("read_file")
         if not tool or tool["risky"]:
             return
+        if slots is None:
+            slots = iter(range(2))
         seen = set()
-        attempts = 0
         # A checkpoint may cite only the recovery event. Resolve one hop to
         # the recorded source before applying read permissions and path limits.
         sources = set(refs)
@@ -114,9 +124,8 @@ class Evidence:
             seen.add(path)
             if not self.stale(i):
                 continue
-            if attempts >= 2:
+            if next(slots, None) is None:
                 break
-            attempts += 1
             try:
                 self.agent.validate_tool("read_file", args)
                 resolved = self.agent.path(path)

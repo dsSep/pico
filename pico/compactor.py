@@ -158,7 +158,12 @@ def handoff(engine, events, focus):
     prompt = engine.agent.redact_text(packed)
     budget.check(prompt)
     client = engine.agent.model_client
-    raw = client.complete(prompt, 768)
+    try:
+        raw = client.complete(prompt, 768)
+    finally:
+        # Timeouts and malformed responses can also leave the input snapshot old.
+        if engine.evidence.changed_during_handoff():
+            engine.attempt["evidence_changed"] = True
     usage = getattr(client, "last_completion_metadata", {}) or {}
     engine.attempt.update(
         {
@@ -166,6 +171,8 @@ def handoff(engine, events, focus):
             for key in ("input_tokens", "output_tokens", "cached_tokens")
         }
     )
+    if engine.attempt.get("evidence_changed"):
+        raise ValueError("evidence changed")
     raw = engine.agent.redact_text(raw)
     if engine.adaptive_handoff:
         data, repairs = normalize(raw, allowed)
@@ -254,6 +261,7 @@ def compact(engine, events, focus="", manual=False):
     except (RuntimeError, OSError, ValueError, TypeError, RecursionError) as error:
         reasons = {
             "duplicate key",
+            "evidence changed",
             "schema",
             "missing field",
             "invalid fact",

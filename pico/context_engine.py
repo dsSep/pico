@@ -382,6 +382,11 @@ class ContextEngine:
         return recent, clipped
 
     def build(self, request, auto=False):
+        # A rebuild shares the two-read allowance and cannot request a second summary.
+        slots = iter(range(2))
+        return self._assemble(request, auto, slots)
+
+    def _assemble(self, request, auto, slots, attempt=None):
         self.evidence.cache.clear()
         budget = self.budget
         current = next(
@@ -450,7 +455,7 @@ class ContextEngine:
             refs = {i for i, _ in events}
             for facts in self.state.get("summary", {}).values():
                 refs.update(i for fact in facts for i in fact["refs"])
-            for ref, text in self.evidence.refresh(refs):
+            for ref, text in self.evidence.refresh(refs, slots):
                 required = [
                     self.summary_text(),
                     text,
@@ -462,7 +467,10 @@ class ContextEngine:
         self.minimum = render(
             [excerpt(line, 480) for i, line in events[-2:] if i != current]
         )
-        attempt = self.maintain(events, pressure / budget.limit) if auto else None
+        if auto and attempt is None:
+            attempt = self.maintain(events, pressure / budget.limit)
+            if attempt and attempt.get("evidence_changed"):
+                return self._assemble(request, auto, slots, attempt)
         events = [
             (i, line)
             for i, line in events
