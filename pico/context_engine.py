@@ -13,6 +13,7 @@ from .log_focus import (
 )
 from .token_budget import TokenBudget, excerpt
 
+COMPACT_THRESHOLD = 0.8
 SEPARATOR = "\n\n"
 CONTINUATION = re.compile(
     r"(?:(?:请)?继续|(?:please\s+)?(?:continue|proceed)|go\s+on)[.!。！]?",
@@ -244,12 +245,16 @@ class ContextEngine:
 
         if pressure < 0.5:
             self.cooldown = 0
-        if pressure < 0.8 or len(events) <= 2 or len(self.history) < self.cooldown:
-            return None
+        if pressure < COMPACT_THRESHOLD:
+            return "below_threshold", None
+        if len(events) <= 2:
+            return "protected_tail", None
+        if len(self.history) < self.cooldown:
+            return "cooldown", None
         # Keep recent tool replies intact. Bound failed attempts even on huge logs.
-        result = compact(self, events[:-2])
+        result = compact(self, events[:-2], pressure=pressure)
         self.cooldown = len(self.history) + (4 if result["status"] == "fallback" else 2)
-        return result
+        return "pressure", result
 
     def baseline(self, current, rules=None):
         # Keep tool instructions and AGENTS.md fixed. Fit other project prose later.
@@ -468,8 +473,9 @@ class ContextEngine:
         self.minimum = render(
             [excerpt(line, 480) for i, line in events[-2:] if i != current]
         )
+        decision = "rebuild" if attempt else "preview"
         if auto and attempt is None:
-            attempt = self.maintain(events, pressure / budget.limit)
+            decision, attempt = self.maintain(events, pressure / budget.limit)
             if attempt and attempt.get("evidence_changed"):
                 return self._assemble(request, auto, slots, attempt)
         events = [
@@ -507,6 +513,18 @@ class ContextEngine:
             "folded_tokens": saved,
             "refreshed_events": refreshed,
             "compaction": attempt,
+            "decision": decision,
+            "threshold": COMPACT_THRESHOLD,
+            "cooldown_events": max(0, self.cooldown - len(self.history)),
+            "event_selection": {
+                "candidates": len(events),
+                "recent_count": retained,
+                "recent_start": events[-retained][0] if retained else None,
+                "history_end": len(self.history),
+                "request_event": current
+                if current is not None and current >= self.state["cursor"]
+                else None,
+            },
             "pressure": pressure / budget.limit,
             "candidate_tokens": before,
             "prompt_chars": len(prompt),
@@ -550,6 +568,10 @@ class ContextEngine:
                     "count_method",
                     "constraint_count",
                     "candidate_tokens",
+                    "decision",
+                    "threshold",
+                    "cooldown_events",
+                    "event_selection",
                     "pressure",
                     "folded_tokens",
                     "dropped_events",

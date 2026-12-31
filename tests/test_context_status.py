@@ -5,6 +5,8 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from pico import FakeModelClient
 from pico.context_engine import ContextEngine
 
@@ -110,3 +112,86 @@ def test_provider_strings_never_reach_status():
     data = report(engine)
     assert data["last_compaction"]["output_tokens"] == 19
     assert "PRIVATE" not in json.dumps(data)
+
+
+def test_reasons_distinguish_threshold_tail_and_cooldown():
+    engine = engine_with_history()
+    assert engine.build("look")[1]["decision"] == "preview"
+    assert engine.build("look", auto=True)[1]["decision"] == "below_threshold"
+    engine.history.append({"role": "tool", "name": "search", "content": "x" * 3000})
+    assert engine.build("look", auto=True)[1]["decision"] == "protected_tail"
+    fill(engine)
+    _, meta = engine.build("inspect", auto=True)
+    assert meta["decision"] == "pressure" and meta["pressure"] >= meta["threshold"]
+    assert meta["compaction"]["trigger_pressure"] == meta["pressure"]
+    assert meta["compaction"]["status"] == "fallback"
+    _, again = engine.build("inspect", auto=True)
+    assert again["decision"] == "cooldown" and again["cooldown_events"] == 4
+    assert (
+        again["compaction"] is None
+        and report(engine)["last_compaction"] == meta["compaction"]
+    )
+    assert len(engine.agent.model_client.prompts) == 1
+
+
+@pytest.mark.parametrize("outcome", ["ok", "fallback", "error"])
+def test_trace_ranges_and_persistence(outcome):
+    reply = json.dumps(
+        {
+            "goal": [{"text": "USER_PRIVATE", "refs": [0]}],
+            "next": [{"text": "check", "refs": [1]}],
+        }
+    )
+    engine = engine_with_history("{}" if outcome == "fallback" else reply)
+    fill(engine)
+    engine.agent.current_task_state = object()
+    engine.agent.emit_trace = Mock()
+    if outcome == "error":
+        engine.agent.session_store.save.side_effect = OSError("PATH_PRIVATE")
+        with pytest.raises(OSError):
+            engine.build("inspect", auto=True)
+    else:
+        engine.build("inspect", auto=True)
+    started, finished = engine.agent.emit_trace.call_args_list
+    assert (
+        started.args[1] == "compaction_started"
+        and finished.args[1] == "compaction_finished"
+    )
+    start, end = started.args[-1], finished.args[-1]
+    assert start["trigger"] == "pressure" and start["trigger_pressure"] >= 0.8
+    assert (
+        start["sent_until"] is None
+        and 1 < end["sent_until"] <= start["eligible_events"]
+    )
+    assert end["committed_events"] == (end["sent_until"] if outcome == "ok" else 0)
+    assert (
+        end["status"] == outcome and end["committed_events"] == engine.state["cursor"]
+    )
+    assert end == report(engine)["last_compaction"] and "PRIVATE" not in json.dumps(end)
+    if outcome == "error":
+        assert end["reason"] == "checkpoint_write_failed"
+
+
+def test_event_ids_reconstruct_the_window_without_logging_content():
+    engine = engine_with_history()
+    fill(engine)
+    engine.history.insert(5, {"role": "user", "content": "inspect"})
+    prompt, meta = engine.build("inspect")
+    selection = meta["event_selection"]
+    assert selection["request_event"] == 5
+    ids = set(range(selection["recent_start"], selection["history_end"])) - {5}
+    assert len(ids) == selection["recent_count"]
+    assert selection["candidates"] == len(ids) + meta["dropped_events"] + len(
+        meta["diagnostic_events"]
+    )
+    assert all(f"[{i} search]" in prompt for i in ids)
+    assert "PRIVATE" not in json.dumps(report(engine))
+
+
+def test_manual_no_room_never_reports_sent_events():
+    engine = engine_with_history()
+    engine.history.append({"role": "tool", "name": "search", "content": "x" * 3800})
+    result = engine.compact()
+    assert result["reason"] == "no room"
+    assert result["trigger"] == "manual" and result["sent_until"] is None
+    assert not engine.agent.model_client.prompts

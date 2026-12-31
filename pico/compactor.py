@@ -158,6 +158,7 @@ def handoff(engine, events, focus):
     prompt = engine.agent.redact_text(packed)
     budget.check(prompt)
     client = engine.agent.model_client
+    engine.attempt["sent_until"] = cursor
     try:
         raw = client.complete(prompt, 768)
     finally:
@@ -232,11 +233,19 @@ def carry_user_fact(engine, summary, before, manual):
     return candidate
 
 
-def compact(engine, events, focus="", manual=False):
+def compact(engine, events, focus="", manual=False, *, pressure=None):
     agent = engine.agent
     state = engine.state
     start = time.monotonic()
-    engine.attempt = {"before_cursor": state["cursor"], "manual": manual}
+    engine.attempt = {
+        "before_cursor": state["cursor"],
+        "manual": manual,
+        "trigger": "manual" if manual else "pressure",
+        "trigger_pressure": pressure,
+        "eligible_events": len(events),
+        "sent_until": None,
+        "committed_events": 0,
+    }
 
     def trace(event):
         if not manual and agent.current_task_state:
@@ -289,10 +298,23 @@ def compact(engine, events, focus="", manual=False):
             "count": state.get("count", 0) + 1,
         }
         # Persist a candidate first. An I/O failure must leave the live cursor intact.
-        agent.session_store.save({**agent.session, "context_v2": updated})
+        try:
+            agent.session_store.save({**agent.session, "context_v2": updated})
+        except OSError:
+            engine.attempt.update(
+                status="error",
+                reason="checkpoint_write_failed",
+                duration_ms=int((time.monotonic() - start) * 1000),
+            )
+            trace("compaction_finished")
+            raise
         agent.session["context_v2"] = updated
         engine.attempt.update(
-            status="ok", cursor=cursor, replaced_tokens=before, summary_tokens=after
+            status="ok",
+            cursor=cursor,
+            committed_events=cursor - state["cursor"],
+            replaced_tokens=before,
+            summary_tokens=after,
         )
         engine.notify(
             f"Compacted events through #{cursor - 1}: {before} -> {after} estimated tokens"

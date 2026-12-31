@@ -196,7 +196,7 @@ def run(root, task, repeat, arm, profile="legacy"):
     if arm in "AB":
         agent.context_engine = None
     if arm in "ABC":
-        engine.maintain = lambda *args: None
+        engine.maintain = lambda *args: ("disabled", None)
     if arm in "ABCD":
         engine.rule_views = lambda *args: ([], 0)
     if arm not in "FGHIJ":
