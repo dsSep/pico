@@ -24,9 +24,17 @@ class TokenBudget:
         return ceil(length * self.scale)
 
     def observe(self, text, actual):
-        if not self.counter and actual and text:
-            ratio = 1.25 * actual / len(text.encode("utf8"))
-            self.scale = min(1.0, max(0.35, ratio, self.scale * 0.85))
+        # Usage is optional telemetry. A malformed value must not lose a completed answer.
+        if self.counter or not text:
+            return
+        if (
+            not isinstance(actual, int)
+            or isinstance(actual, bool)
+            or not 0 < actual <= self.window
+        ):
+            return
+        ratio = 1.25 * actual / len(text.encode("utf8"))
+        self.scale = min(1.0, max(0.35, ratio, self.scale * 0.85))
 
     def check(self, text):
         if self.count(text) > self.limit:

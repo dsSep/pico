@@ -267,3 +267,15 @@ python -m pytest tests/test_handoff_race.py -q
 ~~~shell
 python -m pytest -q tests/test_context_status.py tests/test_context_report.py tests/test_final_prompt.py
 ~~~
+
+## 第二十七轮，异常用量不能丢掉已生成的回答
+
+在第 26 轮的 7b59d13 上执行同一份 tests/test_usage_calibration.py，通过 2/10，修复后通过 10/10。上一组 18 项也全部通过。
+
+- 模拟模型已经返回 first，但 input_tokens 为字符串时，旧版在解析答案前抛 TypeError。现在能返回 first，下一次正常用量仍能校准并返回 second。
+- 已校准至 0.85 后，布尔值、负数和小数曾导致系数继续降至约 0.7225。超出配置窗口的计数也可能错误放大估计。新版本保留上次系数。
+- 只用 1 到配置窗口大小之间的整数，排除布尔值。代价是字符串形式的数字也不会参与校准，显式分词器不受影响。此处仅保护预算校准，未验证供应商真实异常发生率。
+
+~~~shell
+python -m pytest -q tests/test_usage_calibration.py
+~~~
