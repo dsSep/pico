@@ -59,7 +59,10 @@ def historical_diagnostics(events, history, focus, visible):
     if not pending:
         return []
     ranked = {}
-    for index, line in reversed(events[-64:]):
+    # A later successful rerun supersedes older failures of the exact same
+    # command, even if that success was dropped from the visible suffix too.
+    succeeded = set()
+    for distance, (index, line) in enumerate(reversed(events[-64 - len(visible) :])):
         item = history[index]
         if (
             item["role"] != "tool"
@@ -67,6 +70,14 @@ def historical_diagnostics(events, history, focus, visible):
             or item.get("tool_status", "ok") != "ok"
             or not line.startswith(f"[{index} run_shell")
         ):
+            continue
+        command = item.get("args", {}).get("command")
+        if isinstance(command, str) and command.strip():
+            if item["content"].startswith("exit_code: 0\n"):
+                succeeded.add(command)
+            if command in succeeded:
+                continue
+        if distance < len(visible):
             continue
         # Use only rendered data after freshness filtering, never the command.
         body = line.partition("\n")[2]

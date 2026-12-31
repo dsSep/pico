@@ -241,7 +241,7 @@ class ContextEngine:
             return [], []
         offset = len(selected) - retained
         candidates = historical_diagnostics(
-            events[:-retained], self.history, request, selected[offset:]
+            events, self.history, request, selected[offset:]
         )
         if not candidates:
             return [], []
