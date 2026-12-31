@@ -31,6 +31,24 @@ def diagnostic(text, terms, limit):
     return best, overlap
 
 
+def recorded_shell_output(item):
+    """Distinguish a nonzero process result from a rejected or failed launch."""
+    if item["role"] != "tool" or item.get("name") != "run_shell":
+        return False
+    status = item.get("tool_status", "ok")
+    if status == "ok":
+        return True
+    if status not in ("error", "partial_success"):
+        return False
+    evidence = item.get("evidence", {})
+    return (
+        bool(evidence.get("digest"))
+        and evidence.get("path") is None
+        and bool(re.match(r"exit_code: -?[1-9]\d*\n", item["content"]))
+        and excerpt(evidence.get("body", ""), 3800) == item["content"]
+    )
+
+
 def can_shorten(item, line, terms):
     """Only exchange space from an intact, successful, unrelated command."""
     content = item["content"]
@@ -64,11 +82,8 @@ def historical_diagnostics(events, history, focus, visible):
     succeeded = set()
     for distance, (index, line) in enumerate(reversed(events[-64 - len(visible) :])):
         item = history[index]
-        if (
-            item["role"] != "tool"
-            or item.get("name") != "run_shell"
-            or item.get("tool_status", "ok") != "ok"
-            or not line.startswith(f"[{index} run_shell")
+        if not line.startswith(f"[{index} run_shell") or not recorded_shell_output(
+            item
         ):
             continue
         command = item.get("args", {}).get("command")

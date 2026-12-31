@@ -4,7 +4,13 @@ import json
 import re
 
 from .context_evidence import Evidence
-from .log_focus import can_shorten, focus_terms, focused_excerpt, historical_diagnostics
+from .log_focus import (
+    can_shorten,
+    focus_terms,
+    focused_excerpt,
+    historical_diagnostics,
+    recorded_shell_output,
+)
 from .token_budget import TokenBudget, excerpt
 
 SEPARATOR = "\n\n"
@@ -109,13 +115,7 @@ class ContextEngine:
             content = item["content"]
             # Only reselect from a verified, redacted shell capture. Never replay
             # a command or replace a subsequently edited history entry.
-            if (
-                focus
-                and self.adaptive_handoff
-                and item["role"] == "tool"
-                and item.get("name") == "run_shell"
-                and item.get("tool_status", "ok") == "ok"
-            ):
+            if focus and self.adaptive_handoff and recorded_shell_output(item):
                 body = item.get("evidence", {}).get("body", "")
                 if len(body) > 3800 and excerpt(body, 3800) == content:
                     content = focused_excerpt(body, 3800, focus)
