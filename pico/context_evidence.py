@@ -6,13 +6,14 @@ import json
 from .token_budget import excerpt
 
 
-def signature(agent, path):
+def signature(agent, path, *, snapshot=None):
     if path:
         try:
             return hashlib.sha256(agent.path(path).read_bytes()).hexdigest()
         except (OSError, ValueError):
             return None
-    snapshot = agent.capture_workspace_snapshot()
+    if snapshot is None:
+        snapshot = agent.capture_workspace_snapshot()
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
 
 
@@ -23,13 +24,13 @@ class Evidence:
         self.pending = None
         self.cache = {}
 
-    def capture(self, name, args, result):
+    def capture(self, name, args, result, *, snapshot=None):
         text = self.agent.redact_text(str(result))
         if name in ("read_file", "patch_file", "write_file", "run_shell"):
             path = args.get("path") if name != "run_shell" else None
             self.pending = {
                 "path": path,
-                "digest": signature(self.agent, path),
+                "digest": signature(self.agent, path, snapshot=snapshot),
                 "body": excerpt(text, 32768),
                 "truncated": len(text) > 32768,
             }

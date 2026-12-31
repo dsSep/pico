@@ -116,8 +116,15 @@ class ToolExecutor:
         try:
             raw_output = tool["run"](args)
             engine = agent.context_engine
-            content = engine.evidence.capture(name, args, raw_output) if engine else clip(raw_output)
             after_snapshot = agent.capture_workspace_snapshot() if tool["risky"] else before_snapshot
+            # Diff and command evidence must describe the same post-run state.
+            if engine:
+                content = engine.evidence.capture(
+                    name, args, raw_output,
+                    snapshot=after_snapshot if tool["risky"] and name == "run_shell" else None,
+                )
+            else:
+                content = clip(raw_output)
             affected_paths, diff_summary = agent.diff_workspace_snapshots(before_snapshot, after_snapshot)
             workspace_changed = bool(affected_paths)
             tool_status = "ok"
