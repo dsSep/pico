@@ -2,8 +2,10 @@
 
 import json
 import re
+from dataclasses import asdict
 
 from .context_evidence import Evidence
+from .context_stats import ContextStats
 from .log_focus import (
     can_shorten,
     focus_terms,
@@ -86,6 +88,7 @@ class ContextEngine:
         self.evidence.cache.clear()
         self.last = {}
         self.last_action = {}
+        self._stats = None
         self.minimum = ""
         self.attempt = {}
         self.cooldown = 0
@@ -543,6 +546,15 @@ class ContextEngine:
             self.last_action = self.last
         return prompt, dict(self.last)
 
+    def observe_trace(self, row):
+        if row["event"] == "run_started":
+            self._stats = ContextStats()
+        elif self._stats is not None:
+            self._stats.observe(row)
+
+    def run_stats(self):
+        return asdict(self._stats) if self._stats is not None else None
+
     def status(self):
         """Read only recorded metadata. Never render a synthetic empty request."""
         meta = self.last_action or self.last
@@ -561,6 +573,7 @@ class ContextEngine:
             "compactions": state.get("count", 0),
             "prompt_cursor": meta.get("cursor"),
             "last_compaction": self.attempt or None,
+            "run": self.run_stats(),
             **{
                 key: meta.get(key)
                 for key in (

@@ -357,6 +357,8 @@ class Pico:
         payload["created_at"] = now()
         # trace 是运行中的逐事件时间线，适合回答“这一轮 agent 到底做了什么”。
         self.run_store.append_trace(task_state, payload)
+        if self.context_engine:
+            self.context_engine.observe_trace(payload)
         return payload
 
     def capture_workspace_snapshot(self):
@@ -576,6 +578,7 @@ class Pico:
             "resume_status": task_state.resume_status,
             "task_state": task_state.to_dict(),
             "prompt_metadata": self.last_prompt_metadata,
+            **({"context_stats": self.context_engine.run_stats()} if self.context_engine else {}),
             "durable_promotions": list(self.last_durable_promotions),
             "durable_rejections": list(self.last_durable_rejections),
             "durable_superseded": list(self.last_durable_superseded),
