@@ -84,6 +84,7 @@ class ContextEngine:
         self.evidence.pending = None
         self.evidence.cache.clear()
         self.last = {}
+        self.last_action = {}
         self.minimum = ""
         self.attempt = {}
         self.cooldown = 0
@@ -520,39 +521,55 @@ class ContextEngine:
             "cursor": self.state["cursor"],
             "constraint_count": constraint_count,
         }
+        if auto:
+            self.last_action = self.last
         return prompt, dict(self.last)
 
+    def status(self):
+        """Read only recorded metadata. Never render a synthetic empty request."""
+        meta = self.last_action or self.last
+        state = self.agent.session.get("context_v2", {})
+        return {
+            "source": "last_action"
+            if self.last_action
+            else "preview"
+            if meta
+            else "unbuilt",
+            "window": self.budget.window,
+            "input_limit": self.budget.limit,
+            "output_reserve": self.budget.output,
+            "safety": self.budget.reserve,
+            "cursor": state.get("cursor", 0),
+            "compactions": state.get("count", 0),
+            "prompt_cursor": meta.get("cursor"),
+            "last_compaction": self.attempt or None,
+            **{
+                key: meta.get(key)
+                for key in (
+                    "input_estimate",
+                    "count_method",
+                    "constraint_count",
+                    "candidate_tokens",
+                    "pressure",
+                    "folded_tokens",
+                    "dropped_events",
+                    "clipped_to_fit",
+                    "omitted_summary_facts",
+                    "refreshed_events",
+                    "diagnostic_events",
+                    "shortened_events",
+                )
+            },
+        }
+
     def command(self, command, arg=""):
+        if command == "/context":
+            return json.dumps(self.status(), indent=2)
         self.evidence.cache.clear()
         if command == "/compact":
             return json.dumps(self.compact(arg))
         if command == "/checkpoint":
             return self.summary_text() or "No handoff yet."
-        if command == "/context":
-            _, meta = self.agent._build_prompt_and_metadata("")
-            return json.dumps(
-                {
-                    **{
-                        k: meta[k]
-                        for k in (
-                            "input_estimate",
-                            "input_limit",
-                            "count_method",
-                            "cursor",
-                            "constraint_count",
-                            "candidate_tokens",
-                            "dropped_events",
-                            "clipped_to_fit",
-                            "omitted_summary_facts",
-                        )
-                    },
-                    "window": self.budget.window,
-                    "output_reserve": self.budget.output,
-                    "safety": self.budget.reserve,
-                    "compactions": self.state.get("count", 0),
-                },
-                indent=2,
-            )
         if command in ("/pin", "/unpin", "/rules"):
             ignored = self.state.setdefault("ignored", [])
             if arg and command == "/pin":

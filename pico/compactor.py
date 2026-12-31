@@ -167,7 +167,7 @@ def handoff(engine, events, focus):
     usage = getattr(client, "last_completion_metadata", {}) or {}
     engine.attempt.update(
         {
-            key: usage.get(key)
+            key: usage.get(key) if type(usage.get(key)) is int else None
             for key in ("input_tokens", "output_tokens", "cached_tokens")
         }
     )
