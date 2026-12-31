@@ -135,6 +135,26 @@ class ContextEngine:
             separators=(",", ":") if self.adaptive_handoff else None,
         )
 
+    def fit_summary(self, fits):
+        """Project whole facts for this request without mutating the checkpoint."""
+        data = self.summary()
+        full = self.summary_text(data)
+        if not full or fits(full):
+            return full, 0
+        projected = {"partial": True}
+        omitted = sum(len(items) for items in data.values())
+        best = "[Handoff omitted]"
+        if not fits(best):
+            best = ""
+        for key in ("goal", "blockers", "next", "decisions", "excluded", "completed"):
+            for fact in data.get(key, []):
+                trial = {**projected, key: [*projected.get(key, []), fact]}
+                text = self.summary_text(trial)
+                if fits(text):
+                    projected, best = trial, text
+                    omitted -= 1
+        return best, omitted
+
     def compact(self, focus=""):
         from .compactor import compact
 
@@ -275,7 +295,15 @@ class ContextEngine:
             for i, line in events
             if i >= self.state["cursor"] and i != current
         ]
-        summary = self.summary_text()
+        # Leave room for a minimal diagnostic when the latest event is a tool.
+        reserve = []
+        if events and self.history[events[-1][0]]["role"] == "tool":
+            reserve.append(excerpt(events[-1][1], 48))
+            if budget.count(render(reserve)) > budget.limit:
+                reserve.clear()
+        summary, omitted = self.fit_summary(
+            lambda text: budget.count(render([text, *reserve])) <= budget.limit
+        )
         if summary:
             fixed.append(summary)
             budget.check(render([]))
@@ -318,6 +346,7 @@ class ContextEngine:
             "budget_reductions": [],
             "dropped_events": len(events) - retained,
             "clipped_to_fit": clipped,
+            "omitted_summary_facts": omitted,
             "count_method": "tokenizer" if budget.counter else "estimated",
             "cursor": self.state["cursor"],
             "constraint_count": len(self.rules()),
@@ -345,6 +374,7 @@ class ContextEngine:
                             "candidate_tokens",
                             "dropped_events",
                             "clipped_to_fit",
+                            "omitted_summary_facts",
                         )
                     },
                     "window": self.budget.window,
