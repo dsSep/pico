@@ -55,3 +55,59 @@ def test_sources_match_seeded_events(tmp_path, monkeypatch, task):
     monkeypatch.setattr(Trial, "ask", reply)
     row = run(tmp_path, task, 0, "J", profile="handoff")
     assert row["source_retained"] is (None if task == 20 else True)
+
+
+def test_analysis_counts_committed_restorations_only():
+    from pico.evaluation.context_analysis import analyze
+    from pico.evaluation.context_trials import CATEGORIES
+
+    rows = []
+    for task in range(30):
+        cat = CATEGORIES[task // 5]
+        for arm in "IJ":
+            for repeat in range(5):
+                ok = repeat != 0
+                rows.append(
+                    {
+                        "profile": "handoff",
+                        "task": task,
+                        "category": cat,
+                        "arm": arm,
+                        "repeat": repeat,
+                        "calls": [
+                            {
+                                "id": len(rows),
+                                "compact": True,
+                                "offpeak": 0,
+                                "input_tokens": 42,
+                                "output_tokens": 5,
+                                "cached_tokens": 0,
+                            }
+                        ],
+                        "compactions": ["ok" if ok else "fallback"],
+                        "audit": [{"carried_facts": int(arm == "J"), "repairs": 0}],
+                        "source_retained": None if cat == "drift" else ok,
+                        "retained": None if cat == "drift" else True,
+                        "stale": False,
+                        "success": ok,
+                        "wrong_value": False,
+                        "recovered": False,
+                        "elapsed": 1,
+                        "refreshed": 0,
+                        "folded": 0,
+                        "tools": 0,
+                        "redundant": 0,
+                        "fallbacks": [],
+                    }
+                )
+    arms = analyze(rows)["arms"]
+    assert arms["I"]["carried_facts"] == 0
+    assert arms["J"]["carried_facts"] == 120
+    assert arms["J"]["source_retained"] == 100
+    assert arms["J"]["checked"] == arms["J"]["retained"] == 125
+    rows[0]["source_retained"] = None
+    with pytest.raises(ValueError, match="denominator"):
+        analyze(rows)
+    del rows[0]["source_retained"]
+    with pytest.raises(ValueError, match="mixed retention"):
+        analyze(rows)

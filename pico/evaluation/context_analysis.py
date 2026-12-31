@@ -115,9 +115,23 @@ def analyze(rows):
         if profiles == {"handoff"}:
             if any(len(r["audit"]) != len(r["compactions"]) for r in group):
                 raise ValueError("incomplete audit")
+            if all("carried_facts" in audit for row in rows for audit in row["audit"]):
+                result[a]["carried_facts"] = sum(
+                    audit["carried_facts"] or 0
+                    for row in group
+                    for audit, status in zip(row["audit"], row["compactions"])
+                    if status == "ok"
+                )
             if all("source_retained" in row for row in rows):
                 for row in group:
-                    if (row["source_retained"] is None) != (row["retained"] is None):
+                    if any(
+                        (
+                            value is not None
+                            if row["category"] == "drift"
+                            else type(value) is not bool
+                        )
+                        for value in (row["source_retained"], row["retained"])
+                    ):
                         raise ValueError("inconsistent retention denominator")
                 result[a]["source_retained"] = sum(
                     r["source_retained"] is True for r in group

@@ -20,6 +20,7 @@ from pico.context_evidence import signature
 
 CATEGORIES = ("constraint", "log", "stages", "rejected", "drift", "twice")
 KEYS = ("timeout_ms", "batch_size", "retry_delay", "cache_ttl", "queue_limit")
+AUDIT_FIELDS = ("summary_limit", "summary_size", "repairs", "cursor", "carried_facts")
 MODEL = "deepseek-flash"
 LIMIT = 11232  # 12800 minus 800 safety and 768 output
 LOCK = threading.Lock()
@@ -132,12 +133,7 @@ class Trial(Pico):
 
     def emit_trace(self, task_state, event, payload=None):
         if event == "compaction_finished":
-            self.audit.append(
-                {
-                    key: payload.get(key)
-                    for key in ("summary_limit", "summary_size", "repairs", "cursor")
-                }
-            )
+            self.audit.append({key: payload.get(key) for key in AUDIT_FIELDS})
             self.compressions.append(payload["status"])
             if payload.get("reason"):
                 self.fallbacks.append(payload["reason"])
@@ -290,12 +286,7 @@ def run(root, task, repeat, arm, profile="legacy"):
     if cat == "twice":
         if arm in "DEFGHIJ":
             stage = engine.compact()
-            agent.audit.append(
-                {
-                    key: stage.get(key)
-                    for key in ("summary_limit", "summary_size", "repairs", "cursor")
-                }
-            )
+            agent.audit.append({key: stage.get(key) for key in AUDIT_FIELDS})
             agent.compressions.append(stage["status"])
             if stage.get("reason"):
                 agent.fallbacks.append(stage["reason"])
