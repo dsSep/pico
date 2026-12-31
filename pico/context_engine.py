@@ -21,6 +21,10 @@ CONTINUATION = re.compile(
     r"(?:(?:请)?继续|(?:please\s+)?(?:continue|proceed)|go\s+on)[.!。！]?",
     re.IGNORECASE,
 )
+# Keep the grammar narrow. Arbitrary prose can cancel several earlier decisions.
+SETTING = re.compile(
+    r"([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=[ \t]*(?:[0-9]+[ \t]+(?:ms|s|MB|GB)|[A-Za-z0-9_.-]+)"
+)
 RULE = re.compile(
     r"禁止|不得|不能|不允许|不要|必须|务必|保持|仅限|\b(never|must|keep|only|do not|don't)\b",
     re.IGNORECASE,
@@ -238,6 +242,28 @@ class ContextEngine:
                 return index
             continuing = True
         return None
+
+    @staticmethod
+    def setting_key(text):
+        match = SETTING.fullmatch(text.strip())
+        return match[1] if match else None
+
+    def recovery_sources(self, oldest):
+        """Only cross explicit single-setting turns and pure continuations."""
+        latest = self.latest_user_instruction(continuing=True)
+        if latest is None:
+            return
+        for index in range(latest, max(0, oldest) - 1, -1):
+            event = self.history[index]
+            text = event["content"].strip()
+            if event["role"] != "user" or CONTINUATION.fullmatch(text):
+                continue
+            name = self.setting_key(text)
+            if name is None:
+                if index == latest:
+                    yield index, text, None
+                return
+            yield index, text, name
 
     def compact(self, focus=""):
         from .compactor import compact

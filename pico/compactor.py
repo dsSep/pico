@@ -213,45 +213,48 @@ def handoff(engine, events, focus):
 
 
 def carry_user_fact(engine, summary, before, manual):
-    """Restore only an omitted verbatim decision from the latest substantive user turn."""
+    """Recover verbatim facts, newest first, without displacing the new summary."""
     previous = engine.state.get("summary", {})
-    if not previous.get("decisions") and not previous.get("excluded"):
+    by_source = {}
+    for section in ("decisions", "excluded"):
+        for fact in previous.get(section, []):
+            if len(fact["refs"]) == 1:
+                by_source.setdefault(fact["refs"][0], []).append((section, fact))
+    if not by_source:
         return summary
-    history = engine.history
-    latest = engine.latest_user_instruction(continuing=True)
-    if latest is None or any(
-        latest in fact["refs"] for items in summary.values() for fact in items
-    ):
-        return summary
-    text = history[latest]["content"].strip()
-    if text in engine.state.get("ignored", []):
-        return summary
-    matches = [
-        (key, fact)
-        for key in ("decisions", "excluded")
-        for fact in previous.get(key, [])
-        if fact["refs"] == [latest] and fact["text"] == text
-    ]
-    if len(matches) != 1:
-        return summary
-    key, fact = matches[0]
-    candidate = {**summary, key: [*summary[key], fact]}
-    rendered = engine.summary_text(candidate)
+
+    supplied = {i for items in summary.values() for f in items for i in f["refs"]}
+    keys = {engine.setting_key(f["text"]) for f in summary["decisions"]}
+    keys.discard(None)
+    ignored = set(engine.state.get("ignored", []))
     budget = engine.budget
-    size = budget.count(
-        json.dumps(candidate, ensure_ascii=False, separators=(",", ":"))
-    )
-    if (
-        size > engine.attempt["summary_limit"]
-        or budget.count(rendered) >= before
-        or (
+    for index, text, name in engine.recovery_sources(min(by_source)):
+        if name in keys:
+            continue
+        if name is not None:
+            keys.add(name)
+        matches = by_source.get(index, [])
+        if index in supplied or text in ignored or len(matches) != 1:
+            continue
+        section, fact = matches[0]
+        if fact["text"] != text:
+            continue
+        candidate = {**summary, section: [*summary[section], fact]}
+        size = budget.count(
+            json.dumps(candidate, ensure_ascii=False, separators=(",", ":"))
+        )
+        if size > engine.attempt["summary_limit"]:
+            continue
+        rendered = engine.summary_text(candidate)
+        if budget.count(rendered) >= before or (
             not manual
             and budget.count(engine.minimum + "\n\n" + rendered) > budget.limit
-        )
-    ):
-        return summary
-    engine.attempt.update(carried_facts=1, summary_size=size)
-    return candidate
+        ):
+            continue
+        engine.attempt["carried_facts"] += 1
+        engine.attempt["summary_size"] = size
+        summary = candidate
+    return summary
 
 
 def compact(engine, events, focus="", manual=False, *, pressure=None):
