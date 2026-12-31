@@ -93,7 +93,7 @@ class ContextEngine:
         latest_first = dict.fromkeys(reversed(rules))
         return [rule for rule in reversed(latest_first) if rule not in ignored]
 
-    def events(self):
+    def events(self, focus=""):
         result = []
         for index in range(self.state["cursor"], len(self.history)):
             item = self.history[index]
@@ -105,13 +105,24 @@ class ContextEngine:
                     )
                 )
                 continue
+            content = item["content"]
+            # Only reselect from a verified, redacted shell capture. Never replay
+            # a command or replace a subsequently edited history entry.
+            if (
+                focus
+                and self.adaptive_handoff
+                and item["role"] == "tool"
+                and item.get("name") == "run_shell"
+                and item.get("tool_status", "ok") == "ok"
+            ):
+                body = item.get("evidence", {}).get("body", "")
+                if len(body) > 3800 and excerpt(body, 3800) == content:
+                    content = focused_excerpt(body, 3800, focus)
             label = item.get("name", item["role"])
             args = json.dumps(item.get("args", {}), ensure_ascii=False)
             status = item.get("tool_status") or ""
             label = f"{label} {status}".strip()
-            result.append(
-                (index, f"[{index} {label}] {excerpt(args, 500)}\n{item['content']}")
-            )
+            result.append((index, f"[{index} {label}] {excerpt(args, 500)}\n{content}"))
         return result
 
     def summary(self):
@@ -170,7 +181,7 @@ class ContextEngine:
         from .compactor import compact
 
         self.evidence.cache.clear()
-        events = self.events()
+        events = self.events(focus)
         if not events:
             return {"status": "empty"}
         return compact(self, events, focus, manual=True)
@@ -240,7 +251,7 @@ class ContextEngine:
             current = None
         fixed, workspace = self.baseline(current)
         end = "Current user request:\n" + request
-        events = self.events()
+        events = self.events(request)
         # Keep the current user event eligible as a source for compaction, but render it once.
         optional = ["Workspace:\n" + workspace, *self.optional(request)]
 

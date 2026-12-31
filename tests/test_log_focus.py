@@ -88,7 +88,7 @@ def replay(count, target, auto, stale=False, adaptive=True):
     return needle, prompts[0], engine.summary_text()
 
 
-@pytest.mark.parametrize("count", [80])
+@pytest.mark.parametrize("count", [80, 220])
 @pytest.mark.parametrize("target", range(4))
 @pytest.mark.parametrize("auto", [False, True])
 def test_first_handoff(count, target, auto):
@@ -130,3 +130,35 @@ def test_keep_most_specific_failure_and_bound_utf8_cost():
 def test_legacy_control_unchanged():
     needle, prompt, summary = replay(80, 1, False, adaptive=False)
     assert needle not in prompt and needle not in summary
+
+
+def test_reselect_after_resume_without_running_shell_again(tmp_path):
+    from pico import FakeModelClient, Pico, SessionStore, WorkspaceContext
+
+    agent = Pico(
+        FakeModelClient([]),
+        WorkspaceContext.build(tmp_path),
+        SessionStore(tmp_path / ".pico" / "sessions"),
+        approval_policy="auto",
+    )
+    agent.configure_context(16000)
+    body = "a" * 4300 + "\nERROR cache_limit 121\nERROR queue_size 347\n" + "b" * 4300
+    run = Mock(return_value=body)
+    agent.tools["run_shell"]["run"] = run
+    args = {"command": "pytest"}
+    reply = agent.run_tool("run_shell", args)
+    assert "ERROR" not in reply
+    agent.record({"role": "tool", "name": "run_shell", "args": args, "content": reply})
+    resumed = Pico.from_session(
+        FakeModelClient([]), agent.workspace, agent.session_store, agent.session["id"]
+    )
+    engine = resumed.configure_context(16000)
+    for focus, expected, other in [
+        ("cache_limit", "ERROR cache_limit 121", "ERROR queue_size 347"),
+        ("queue_size", "ERROR queue_size 347", "ERROR cache_limit 121"),
+    ]:
+        prompt, _ = engine.build(focus)
+        assert expected in prompt and other not in prompt
+    engine.history[0]["content"] = "removed"
+    assert "ERROR cache_limit 121" not in engine.build("cache_limit")[0]
+    run.assert_called_once()
