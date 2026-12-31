@@ -157,6 +157,51 @@ def handoff(engine, events, focus):
     return data, events[len(lines) - 1][0] + 1
 
 
+def carry_user_fact(engine, summary, before, manual):
+    """Restore only an omitted verbatim decision from the latest user turn."""
+    previous = engine.state.get("summary", {})
+    if not previous.get("decisions") and not previous.get("excluded"):
+        return summary
+    history = engine.history
+    latest = next(
+        (i for i in reversed(range(len(history))) if history[i]["role"] == "user"),
+        None,
+    )
+    if latest is None or any(
+        latest in fact["refs"] for items in summary.values() for fact in items
+    ):
+        return summary
+    text = history[latest]["content"].strip()
+    if text in engine.state.get("ignored", []):
+        return summary
+    matches = [
+        (key, fact)
+        for key in ("decisions", "excluded")
+        for fact in previous.get(key, [])
+        if fact["refs"] == [latest] and fact["text"] == text
+    ]
+    if len(matches) != 1:
+        return summary
+    key, fact = matches[0]
+    candidate = {**summary, key: [*summary[key], fact]}
+    rendered = engine.summary_text(candidate)
+    budget = engine.budget
+    size = budget.count(
+        json.dumps(candidate, ensure_ascii=False, separators=(",", ":"))
+    )
+    if (
+        size > engine.attempt["summary_limit"]
+        or budget.count(rendered) >= before
+        or (
+            not manual
+            and budget.count(engine.minimum + "\n\n" + rendered) > budget.limit
+        )
+    ):
+        return summary
+    engine.attempt.update(carried_facts=1, summary_size=size)
+    return candidate
+
+
 def compact(engine, events, focus="", manual=False):
     agent = engine.agent
     state = engine.state
@@ -175,6 +220,9 @@ def compact(engine, events, focus="", manual=False):
         before = engine.budget.count(
             old + "\n".join(line for i, line in events if i < cursor)
         )
+        if engine.adaptive_handoff:
+            engine.attempt["carried_facts"] = 0
+            summary = carry_user_fact(engine, summary, before, manual)
         after = engine.budget.count(engine.summary_text(summary))
         if not manual:
             engine.budget.check(engine.minimum + "\n\n" + engine.summary_text(summary))
