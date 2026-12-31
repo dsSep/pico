@@ -62,3 +62,18 @@ def test_summary_matches_full_render(counters, adaptive, limit):
     work.clear()
     assert pack(fast) == expected
     assert sum(work) < baseline * 0.6
+
+
+def test_reuse_identical_candidates_but_keep_final_check():
+    calls = []
+
+    def count(text):
+        calls.append(text)
+        return len(text.encode())
+
+    rows = [{"body": "hello" * 40} for _ in range(60)]
+    prompt, meta = run(rows, "body", 4096, count)
+    assert meta["input_estimate"] == len(prompt.encode())
+    # One trial with workspace, then the independent final check.
+    assert calls.count(prompt) == 2
+    assert calls.count(max(calls, key=len)) == 1

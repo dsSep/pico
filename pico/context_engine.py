@@ -462,15 +462,15 @@ class ContextEngine:
                 )
                 for pos, (i, line) in enumerate(events)
             ]
-        pressure = budget.count(
-            render(
-                [
-                    self.summary_text(),
-                    *optional,
-                    *(line for i, line in events if i != current),
-                ]
-            )
+        candidate = render(
+            [
+                self.summary_text(),
+                *optional,
+                *(line for i, line in events if i != current),
+            ]
         )
+        pressure = before if candidate == raw else budget.count(candidate)
+        del candidate, raw
         refreshed = []
         if self.refresh_reads and auto:
             refs = {i for i, _ in events}
@@ -514,16 +514,21 @@ class ContextEngine:
         retained = len(selected)
         for part in optional:
             if budget.count(render([part, *selected])) > budget.limit:
-                part = excerpt(part, 400)
-            if budget.count(render([part, *selected])) <= budget.limit:
-                selected.insert(0, part)
+                shorter = excerpt(part, 400)
+                if (
+                    shorter == part
+                    or budget.count(render([shorter, *selected])) > budget.limit
+                ):
+                    continue
+                part = shorter
+            selected.insert(0, part)
         recovered, shortened = self.fill_diagnostics(
             events, retained, selected, selection, render
         )
         prompt = render(selected)
-        budget.check(prompt)
+        checked_cost = budget.check(prompt)
         self.last = {
-            "input_estimate": budget.count(prompt),
+            "input_estimate": checked_cost,
             "input_limit": budget.limit,
             "folded_tokens": saved,
             "refreshed_events": refreshed,

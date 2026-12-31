@@ -91,10 +91,12 @@ class TokenBudget:
         self.scale = min(1.0, max(0.35, ratio, self.scale * 0.85))
 
     def check(self, text):
-        if self.count(text) > self.limit:
+        cost = self.count(text)
+        if cost > self.limit:
             raise RuntimeError(
                 "context limit exceeded: shorten the request or unpin old rules"
             )
+        return cost
 
 
 def excerpt(text, size):

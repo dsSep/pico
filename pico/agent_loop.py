@@ -61,8 +61,7 @@ class AgentLoop:
         model_started_at = time.monotonic()
         try:
             if agent.context_engine:
-                agent.context_engine.budget.check(prompt)
-                prompt_metadata["input_estimate"] = agent.context_engine.budget.count(prompt)
+                prompt_metadata["input_estimate"] = agent.context_engine.budget.check(prompt)
             raw = agent.model_client.complete(
                 prompt,
                 agent.max_new_tokens,
