@@ -56,3 +56,29 @@ python -m pytest -q tests/test_context_v2.py tests/test_context_manager.py
 - [Codex 客户端压缩代码](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact.rs) 展示了构建替代历史的思路。
 - [Claude Code 的上下文恢复说明](https://code.claude.com/docs/en/context-window) 说明了哪些内容能在压缩后重新加载。
 - Pico 使用现有 complete 接口和可检查的 JSON 交接记录。暂未接入供应商的加密原生压缩对象。
+
+## 摘要预算与引用校验
+
+开启上下文窗口后默认使用自适应交接。编程接口可通过 `agent.configure_context(12800, adaptive_handoff=False)` 回到旧版交接策略做对照。
+
+1. 手动交接的正文上限是 1024 与输入预算四分之一中的较小值。自动交接再扣除固定信息、最近两条活跃事件片段和摘要包装需要的空间。若可用量低于 160 个计数单位，直接降级。提示词用上限的 80% 作为保守的 UTF-8 字节目标。计数器可能使用估算值或模型 tokenizer，字节目标只用于指导生成。最终用实际配置的计数器检查序列化结果。
+2. 允许引用本批真正放入摘要请求的事件和上轮交接保留的来源。引用列表也计入输入预算。有效 ID 只能证明事件存在，不能保证事实推断正确。
+3. 仅修复可明确解释的结构差异，例如 JSON 代码围栏、空的可选分类缺省、单对象和单整数引用。完全相同的事实去重。缺少目标或下一步、出现未知字段、非法引用、冲突键或仍然超长时保留原状态。不会裁掉关键事实强行提交。
+4. 自动压缩完成事件提供 summary_limit、summary_size、repairs 等字段，具体字段取决于进入的处理阶段。没有新增模型重试。
+
+### 离线故障注入
+
+```shell
+python -m pytest -q tests/test_handoff_budget.py
+```
+
+6 个预设的等义候选中，旧策略接受 1 个，新策略接受 6 个，逐项检查事实和来源。另有 7 个无效或超预算候选全部被新版拒绝。剩余 3 个测试覆盖窗口不足、连续交接和鉴权失败停发。这些数据只验证代码行为，不能据此计算真实模型的降级率改善。
+
+### 真实模型复测协议
+
+使用逐行变化日志和相同的刷新、日志折叠设置，I 为旧交接策略，J 为新版。30 个任务变体，每组重复 5 次。retained 检查最后一次摘要正文是否同时出现基数及必要的运算参数，文件变化场景不计入。该指标只做辅助诊断，最终仍以返回的补丁正确性为准。该命令产生模型费用，需要有效的 DeepSeek 配置。
+
+```shell
+python -m pico.evaluation.context_trials --profile handoff --full --workers 14 --live --output handoff.jsonl
+python -m pico.evaluation.context_analysis handoff.jsonl
+```
