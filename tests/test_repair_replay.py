@@ -30,13 +30,14 @@ class RepairClient(FakeModelClient):
         self.prompts.append(prompt)
         failure = re.search(r"ERROR cache_limit expected (\d+) got (\d+)", prompt)
         if prompt.startswith(INSTRUCTIONS):
+            shell_id = int(re.search(r"\[(\d+) run_shell error\]", prompt)[1])
             return json.dumps(
                 {
-                    "goal": [{"text": "repair cache_limit", "refs": [0]}],
+                    "goal": [{"text": "repair configuration", "refs": [shell_id - 1]}],
                     "next": [
                         {
                             "text": failure[0] if failure else "missing result",
-                            "refs": [1],
+                            "refs": [shell_id],
                         }
                     ],
                 }
@@ -65,6 +66,33 @@ class RepairClient(FakeModelClient):
         )
 
 
+def prime_checkpoint(agent, rounds, request):
+    """Persist a deliberately generic summary, then reload from disk each time."""
+    for step in range(rounds):
+        index = len(agent.session["history"])
+        summary = json.dumps(
+            {
+                "goal": [{"text": "investigate configuration", "refs": [index]}],
+                "next": [{"text": "run checks", "refs": [index]}],
+            }
+        )
+        agent.model_client = FakeModelClient(
+            ["<final>" + "progress " * 90 + "</final>", summary]
+        )
+        engine = agent.configure_context(32768)
+        agent.ask(request if step == 0 else "Continue")
+        assert engine.compact()["status"] == "ok"
+        assert engine.state["cursor"] == index + 2
+        agent = Pico.from_session(
+            FakeModelClient([]),
+            agent.workspace,
+            agent.session_store,
+            agent.session["id"],
+            approval_policy="auto",
+        )
+    return agent
+
+
 def run_repair(
     root,
     focus="",
@@ -73,6 +101,8 @@ def run_repair(
     request="Investigate cache_limit",
     target=347,
     followup=None,
+    prior_rounds=0,
+    prior_request="Investigate cache_limit",
 ):
     if followup:
         for number in (1, 2):
@@ -104,9 +134,13 @@ def run_repair(
         SessionStore(root / ".pico/sessions"),
         approval_policy="auto",
     )
+    if prior_rounds:
+        agent = prime_checkpoint(agent, prior_rounds, prior_request)
+        agent.model_client = model
+    start = len(agent.session["history"])
     engine = agent.configure_context(32768)
     assert agent.ask(request) == "diagnosed"
-    event = engine.history[1]
+    event = engine.history[start + 1]
     assert event["tool_status"] == "error"
     assert "ERROR cache_limit" not in event["content"]
     assert "ERROR cache_limit" in event["evidence"]["body"]
@@ -114,12 +148,12 @@ def run_repair(
         agent.model_client = RepairClient(command, inspect_files=True)
         engine = agent.configure_context(14000)
         assert agent.ask(followup) == "inspected"
-        assert engine.state.get("count") == 1, agent.last_prompt_metadata
-        assert engine.state["cursor"] >= 2
+        assert engine.state.get("count") == prior_rounds + 1, agent.last_prompt_metadata
+        assert engine.state["cursor"] >= start + 2
     else:
         agent.model_client = RepairClient(command)
         attempt = json.loads(engine.command("/compact", focus))
-        assert attempt["status"] == "ok" and attempt["cursor"] == 3
+        assert attempt["status"] == "ok" and attempt["cursor"] == start + 3
     cursor = engine.state["cursor"]
     boundary = len(engine.history)
     if stale:
@@ -209,3 +243,43 @@ def test_implicit_focus_cannot_bypass_stale_check(tmp_path):
     assert result == "missing" and not calls
     assert "ERROR cache_limit" not in prompts[0]
     assert contents == "cache_limit=29\nuntouched=true\n"
+
+
+@pytest.mark.parametrize(
+    "rounds,request_text,followup",
+    [
+        (1, "继续", None),
+        (2, "Continue", None),
+        (1, "Continue", "继续"),
+        (2, "继续", "Continue"),
+    ],
+)
+def test_cross_checkpoint_repair(tmp_path, rounds, request_text, followup):
+    result, calls, contents, prompts = run_repair(
+        tmp_path,
+        request=request_text,
+        prior_rounds=rounds,
+        followup=followup,
+        target=713,
+    )
+    assert result == "verified" and calls == [("patch_file", "ok"), ("run_shell", "ok")]
+    assert contents == "cache_limit=713\nuntouched=true\n"
+    assert "Investigate cache_limit" not in prompts[0]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"request": "Check queue_size instead"},
+        {"request": "继续", "focus": "queue_size"},
+        {"request": "Continue", "prior_request": "Check queue_size"},
+        {"request": "继续", "stale": True},
+    ],
+    ids=["switch", "explicit", "different_source", "changed_file"],
+)
+def test_checkpoint_guards(tmp_path, options):
+    result, calls, contents, prompts = run_repair(tmp_path, prior_rounds=1, **options)
+    assert result == "missing" and calls == []
+    original = 29 if options.get("stale") else 17
+    assert contents == f"cache_limit={original}\nuntouched=true\n"
+    assert "ERROR cache_limit" not in prompts[0]

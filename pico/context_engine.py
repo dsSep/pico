@@ -210,16 +210,23 @@ class ContextEngine:
                 return focused_excerpt(line, size, focus)
         return excerpt(line, size)
 
-    def handoff_focus(self, focus):
+    def handoff_focus(self, focus, *, continuing=False):
         """Choose log lines locally without copying historical text into instructions."""
         if focus.strip() or not self.adaptive_handoff:
             return focus
-        for index in reversed(range(self.state["cursor"], len(self.history))):
+        # An explicit continuation may cross a committed checkpoint. Consult
+        # only original user messages, never model-generated facts or tool text.
+        cursor = self.state["cursor"]
+        for index in reversed(range(len(self.history))):
+            if index < cursor and not (continuing and self.state.get("summary")):
+                break
             event = self.history[index]
-            if event["role"] == "user":
-                text = event["content"]
-                if not CONTINUATION.fullmatch(text.strip()):
-                    return text
+            if event["role"] != "user":
+                continue
+            text = event["content"]
+            if not CONTINUATION.fullmatch(text.strip()):
+                return text
+            continuing = True
         return ""
 
     def compact(self, focus=""):
@@ -394,7 +401,7 @@ class ContextEngine:
         # actual user message, rules and memory query unchanged.
         selection = request
         if self.adaptive_handoff and CONTINUATION.fullmatch(request.strip()):
-            selection = self.handoff_focus("") or request
+            selection = self.handoff_focus("", continuing=True) or request
         events = self.events(selection)
         # Keep the current user event eligible as a source for compaction, but render it once.
         optional = ["Workspace:\n" + workspace, *self.optional(request)]
