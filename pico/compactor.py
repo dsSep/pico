@@ -94,7 +94,12 @@ def pack_events(engine, header, events, focus, allowed):
 
     # Each new ID adds decimal digits and, after the first item, a comma-space.
     # Sorting changes the order, not the UTF-8 size of the integer list.
-    if not budget.counter:
+    split = budget.split_events
+    if split:
+        # Each JSON pair starts with "[". Count the newline with its left
+        # neighbor, even if the previous pair ends in punctuation.
+        prefix_cost = budget.count(header + "\n")
+    elif not budget.counter:
         total = len(header.encode("utf8"))
         dense = budget.dense_bytes(header)
         if engine.adaptive_handoff:
@@ -103,7 +108,18 @@ def pack_events(engine, header, events, focus, allowed):
     for index, line in events:
         clipped = engine.tool_excerpt(index, line, 2200, focus)
         piece = json.dumps([index, clipped], ensure_ascii=False)
-        if budget.counter:
+        if split:
+            if engine.adaptive_handoff:
+                pair_cost = budget.count(piece + "\n")
+                cost = (
+                    prefix_cost
+                    + pair_cost
+                    + budget.count(references(allowed | {index}))
+                )
+            else:
+                # Without a reference list, the trial's last pair has no newline.
+                cost = prefix_cost + budget.count(piece)
+        elif budget.counter:
             parts = [header, *lines, piece]
             if engine.adaptive_handoff:
                 parts.append(references(allowed | {index}))
@@ -117,6 +133,10 @@ def pack_events(engine, header, events, focus, allowed):
             cost = budget.estimate_bytes(total, dense)
         if cost > budget.limit:
             break
+        if split:
+            prefix_cost += (
+                pair_cost if engine.adaptive_handoff else budget.count(piece + "\n")
+            )
         lines.append(piece)
         allowed.add(index)
     if not lines:

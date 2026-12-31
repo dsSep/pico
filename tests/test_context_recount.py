@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from pico.token_budget import encoding_counter
+from pico.compactor import pack_events
+from pico.token_budget import TokenBudget, encoding_counter
 from scripts.context_recount import run
 
 
@@ -35,3 +36,29 @@ def test_recent_matches_full_render(counters, window):
     assert (prompt, meta) == expected
     assert sum(work) < baseline * 0.7
     assert meta["input_estimate"] == full(prompt) <= meta["input_limit"]
+
+
+@pytest.mark.parametrize("adaptive", [False, True])
+@pytest.mark.parametrize("limit", [1500, 3000, 6000])
+def test_summary_matches_full_render(counters, adaptive, limit):
+    fast, full, work = counters
+
+    def pack(counter):
+        budget = TokenBudget(8192, 768, counter)
+        budget.limit = limit
+        engine = SimpleNamespace(
+            budget=budget,
+            adaptive_handoff=adaptive,
+            tool_excerpt=lambda i, line, size, focus: line,
+        )
+        allowed = {0, 11, 999}
+        events = [(i, "word" * 20 + "!") for i in range(90)]
+        text, cursor = pack_events(engine, "header!", events, "", allowed)
+        budget.check(text)
+        return text, cursor, allowed
+
+    expected = pack(full)
+    baseline = sum(work)
+    work.clear()
+    assert pack(fast) == expected
+    assert sum(work) < baseline * 0.6
