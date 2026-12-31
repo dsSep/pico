@@ -27,10 +27,16 @@ def encoding_counter(name):
             f"Cannot load {name}. Check the tiktoken version and vocabulary cache."
         ) from exc
 
-    def count(text):
-        return len(encoding.encode_ordinary(text))
+    return _EncodingCounter(encoding, name)
 
-    return count
+
+class _EncodingCounter:
+    def __init__(self, encoding, name):
+        self.encoding = encoding
+        self.name = name
+
+    def __call__(self, text):
+        return len(self.encoding.encode_ordinary(text))
 
 
 class TokenBudget:
@@ -49,6 +55,16 @@ class TokenBudget:
             return self.counter(text)
         # Conservative cold start for byte-level BPE. Calibrate on provider usage.
         return self.estimate_bytes(len(text.encode("utf8")), self.dense_bytes(text))
+
+    @property
+    def split_events(self):
+        # For these two pre-tokenizers, a newline followed by "[" or an ASCII
+        # letter ends a piece. Keep the newline on the left (punctuation may
+        # absorb it). Arbitrary counters need a complete render on every trial.
+        return isinstance(self.counter, _EncodingCounter) and self.counter.name in {
+            "o200k_base",
+            "cl100k_base",
+        }
 
     def dense_bytes(self, text):
         if self.scale >= _DENSE_FLOOR:

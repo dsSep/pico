@@ -354,10 +354,18 @@ class ContextEngine:
         byte_count = len(base.encode("utf8"))
         dense = budget.dense_bytes(base)
 
+        # Insert "[...]" events immediately before "Current user request".
+        tokens = budget.count(render([])) if events and budget.split_events else None
+
         def try_add(line):
-            nonlocal byte_count, dense
-            if budget.counter:
-                # Tokenizer merges can cross boundaries, so count the whole prompt.
+            nonlocal byte_count, dense, tokens
+            if tokens is not None and line.startswith("["):
+                candidate = tokens + budget.count(line + SEPARATOR)
+                if candidate > budget.limit:
+                    return False
+                tokens = candidate
+            elif budget.counter:
+                tokens = None
                 if budget.count(render([line, *reversed(recent)])) > budget.limit:
                     return False
             else:
