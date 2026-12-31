@@ -82,12 +82,15 @@ class ContextEngine:
             if event["role"] == "user":
                 rules.extend(
                     line.strip()
-                    for line in re.split(r"(?<=[。！？.!?])\s*|\n", event["content"])
+                    for line in re.split(
+                        r"(?<=[。！？])\s*|(?<=[.!?])\s+|\n", event["content"]
+                    )
                     if RULE.search(line)
                 )
-        return [
-            r for r in dict.fromkeys(rules) if r not in self.state.get("ignored", [])
-        ]
+        # A -> B -> A must end with A, even after exact duplicate removal.
+        ignored = set(self.state.get("ignored", []))
+        latest_first = dict.fromkeys(reversed(rules))
+        return [rule for rule in reversed(latest_first) if rule not in ignored]
 
     def events(self):
         result = []
