@@ -28,6 +28,7 @@ def replay(slack, keys, auto=True, *, guard="", adaptive=True):
     history.append(shell("x" * 750 + "\nUNRELATED"))
     pivot = len(history)
     history.append(shell("exit_code: 0\nBEGIN\n" + "b" * 810 + "\nDONE"))
+    history[-1]["args"]["command"] = "build"
     if guard == "error":
         history[-1]["content"] = "exit_code: 1\n" + "b" * 810 + "\nERROR auth_db"
     if guard == "read":
@@ -70,7 +71,7 @@ def replay(slack, keys, auto=True, *, guard="", adaptive=True):
     return expected, prompt, meta
 
 
-@pytest.mark.parametrize("slack", [300])
+@pytest.mark.parametrize("slack", [300, 20])
 @pytest.mark.parametrize(
     "keys",
     [
@@ -89,6 +90,9 @@ def test_cross_event(slack, keys, auto):
     )
     assert "BEGIN" in prompt and "DONE" in prompt
     assert meta["dropped_events"] == 2
+    assert meta["diagnostic_events"] == list(range(len(keys)))
+    assert meta["shortened_events"] == ([len(keys) + 2] if slack == 20 else [])
+    assert ("b" * 810 in prompt) == (slack == 300)
 
 
 @pytest.mark.parametrize(

@@ -4,7 +4,7 @@ import json
 import re
 
 from .context_evidence import Evidence
-from .log_focus import focused_excerpt, historical_diagnostics
+from .log_focus import can_shorten, focus_terms, focused_excerpt, historical_diagnostics
 from .token_budget import TokenBudget, excerpt
 
 RULE = re.compile(
@@ -238,11 +238,15 @@ class ContextEngine:
 
     def fill_diagnostics(self, events, retained, selected, request, render):
         if not self.adaptive_handoff or not retained or retained == len(events):
-            return []
+            return [], []
         offset = len(selected) - retained
         candidates = historical_diagnostics(
             events[:-retained], self.history, request, selected[offset:]
         )
+        if not candidates:
+            return [], []
+        terms = focus_terms(request)
+        shortened = []
         added = {}
         covered = set()
         for index, text, matches in candidates:
@@ -252,13 +256,32 @@ class ContextEngine:
             trial = {**added, index: snippet}
             lines = [trial[i] for i in sorted(trial)]
             prompt = render([*selected[:offset], *lines, *selected[offset:]])
-            if self.budget.count(prompt) <= self.budget.limit:
+            cost = self.budget.count(prompt)
+            if cost > self.budget.limit and not shortened and retained > 2:
+                # Keep the latest two replies intact. Commit a single exchange
+                # only if the complete prompt fits, including earlier additions.
+                start = len(events) - retained
+                for relative in range(min(8, retained - 2)):
+                    source = events[start + relative][0]
+                    pos = offset + relative
+                    if not can_shorten(self.history[source], selected[pos], terms):
+                        continue
+                    trial_lines = selected.copy()
+                    shorter = excerpt(selected[pos], 480)
+                    trial_lines[pos] = shorter
+                    trial_lines[offset:offset] = lines
+                    cost = self.budget.count(render(trial_lines))
+                    if cost <= self.budget.limit:
+                        selected[pos] = shorter
+                        shortened.append(source)
+                    break
+            if cost <= self.budget.limit:
                 added = trial
                 covered.update(matches)
                 if len(added) == 2:
                     break
         selected[offset:offset] = [added[i] for i in sorted(added)]
-        return sorted(added)
+        return sorted(added), shortened
 
     def build(self, request, auto=False):
         self.evidence.cache.clear()
@@ -389,7 +412,9 @@ class ContextEngine:
                 part = excerpt(part, 400)
             if budget.count(render([part, *selected])) <= budget.limit:
                 selected.insert(0, part)
-        recovered = self.fill_diagnostics(events, retained, selected, request, render)
+        recovered, shortened = self.fill_diagnostics(
+            events, retained, selected, request, render
+        )
         prompt = render(selected)
         budget.check(prompt)
         self.last = {
@@ -405,7 +430,8 @@ class ContextEngine:
             "budget_reductions": [],
             "dropped_events": len(events) - retained - len(recovered),
             "diagnostic_events": recovered,
-            "clipped_to_fit": clipped,
+            "shortened_events": shortened,
+            "clipped_to_fit": clipped + len(shortened),
             "omitted_summary_facts": omitted,
             "count_method": "tokenizer" if budget.counter else "estimated",
             "cursor": self.state["cursor"],

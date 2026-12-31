@@ -31,6 +31,22 @@ def diagnostic(text, terms, limit):
     return best, overlap
 
 
+def can_shorten(item, line, terms):
+    """Only exchange space from an intact, successful, unrelated command."""
+    content = item["content"]
+    return (
+        item["role"] == "tool"
+        and item.get("name") == "run_shell"
+        and item.get("tool_status", "ok") == "ok"
+        and content.startswith("exit_code: 0\n")
+        and line.endswith("\n" + content)
+        and len(line) - len(content) <= 120
+        and len(line) > 600
+        and not _FAILURE.search(content)
+        and not terms.intersection(_TERM.findall(line.casefold()))
+    )
+
+
 def historical_diagnostics(events, history, focus, visible):
     """Rank omitted shell diagnostics by coverage, then recency. Never replay tools."""
     terms = focus_terms(focus)
