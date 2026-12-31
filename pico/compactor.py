@@ -153,7 +153,8 @@ def handoff(engine, events, focus):
         + guide
         + json.dumps({"prior": previous, "focus": focus[:400]}, ensure_ascii=False)
     )
-    packed, cursor = pack_events(engine, header, events, focus, allowed)
+    selection = engine.handoff_focus(focus) if engine.attempt["manual"] else focus
+    packed, cursor = pack_events(engine, header, events, selection, allowed)
     prompt = engine.agent.redact_text(packed)
     budget.check(prompt)
     client = engine.agent.model_client

@@ -206,11 +206,21 @@ class ContextEngine:
                 return focused_excerpt(line, size, focus)
         return excerpt(line, size)
 
+    def handoff_focus(self, focus):
+        """Choose log lines locally without copying historical text into instructions."""
+        if focus.strip() or not self.adaptive_handoff:
+            return focus
+        for index in reversed(range(self.state["cursor"], len(self.history))):
+            event = self.history[index]
+            if event["role"] == "user":
+                return event["content"]
+        return ""
+
     def compact(self, focus=""):
         from .compactor import compact
 
         self.evidence.cache.clear()
-        events = self.events(focus)
+        events = self.events(self.handoff_focus(focus))
         if not events:
             return {"status": "empty"}
         return compact(self, events, focus, manual=True)
