@@ -4,7 +4,7 @@ import json
 import re
 
 from .context_evidence import Evidence
-from .log_focus import focused_excerpt
+from .log_focus import focused_excerpt, historical_diagnostics
 from .token_budget import TokenBudget, excerpt
 
 RULE = re.compile(
@@ -236,6 +236,30 @@ class ContextEngine:
                     parts.append(excerpt(note["text"], 400))
         return parts
 
+    def fill_diagnostics(self, events, retained, selected, request, render):
+        if not self.adaptive_handoff or not retained or retained == len(events):
+            return []
+        offset = len(selected) - retained
+        candidates = historical_diagnostics(
+            events[:-retained], self.history, request, selected[offset:]
+        )
+        added = {}
+        covered = set()
+        for index, text, matches in candidates:
+            if matches <= covered:
+                continue
+            snippet = f"[{index} run_shell] Historical excerpt (verify):\n{text}"
+            trial = {**added, index: snippet}
+            lines = [trial[i] for i in sorted(trial)]
+            prompt = render([*selected[:offset], *lines, *selected[offset:]])
+            if self.budget.count(prompt) <= self.budget.limit:
+                added = trial
+                covered.update(matches)
+                if len(added) == 2:
+                    break
+        selected[offset:offset] = [added[i] for i in sorted(added)]
+        return sorted(added)
+
     def build(self, request, auto=False):
         self.evidence.cache.clear()
         budget = self.budget
@@ -365,6 +389,7 @@ class ContextEngine:
                 part = excerpt(part, 400)
             if budget.count(render([part, *selected])) <= budget.limit:
                 selected.insert(0, part)
+        recovered = self.fill_diagnostics(events, retained, selected, request, render)
         prompt = render(selected)
         budget.check(prompt)
         self.last = {
@@ -378,7 +403,8 @@ class ContextEngine:
             "prompt_chars": len(prompt),
             "prompt_over_budget": False,
             "budget_reductions": [],
-            "dropped_events": len(events) - retained,
+            "dropped_events": len(events) - retained - len(recovered),
+            "diagnostic_events": recovered,
             "clipped_to_fit": clipped,
             "omitted_summary_facts": omitted,
             "count_method": "tokenizer" if budget.counter else "estimated",

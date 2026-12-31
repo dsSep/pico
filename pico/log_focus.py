@@ -12,24 +12,64 @@ _TERM = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]{3,}|[\u4e00-\u9fff]{2,}")
 _GAP = "\n...[omitted]...\n"
 
 
-def focused_excerpt(text, size, focus):
-    fallback = excerpt(text, size)
-    if len(text) <= size or not focus:
-        return fallback
-    terms = {
+def focus_terms(focus):
+    return {
         term
         for term in _TERM.findall(focus[:1200].casefold())
         if not _FAILURE.fullmatch(term)
     }
-    if not terms:
-        return fallback
-    best, score = "", 0
+
+
+def diagnostic(text, terms, limit):
+    best, overlap = "", set()
     for line in text.splitlines():
-        if len(line) > min(240, size // 5) or not _FAILURE.search(line):
+        if len(line) > limit or not _FAILURE.search(line):
             continue
         matches = terms.intersection(_TERM.findall(line.casefold()))
-        if len(matches) > score:
-            best, score = line, len(matches)
+        if len(matches) > len(overlap):
+            best, overlap = line, matches
+    return best, overlap
+
+
+def historical_diagnostics(events, history, focus, visible):
+    """Rank omitted shell diagnostics by coverage, then recency. Never replay tools."""
+    terms = focus_terms(focus)
+    if not terms:
+        return []
+    covered = set()
+    for line in visible:
+        covered.update(terms.intersection(_TERM.findall(line.casefold())))
+    pending = terms - covered
+    if not pending:
+        return []
+    ranked = {}
+    for index, line in reversed(events[-64:]):
+        item = history[index]
+        if (
+            item["role"] != "tool"
+            or item.get("name") != "run_shell"
+            or item.get("tool_status", "ok") != "ok"
+            or not line.startswith(f"[{index} run_shell")
+        ):
+            continue
+        # Use only rendered data after freshness filtering, never the command.
+        body = line.partition("\n")[2]
+        if body.startswith("...[omitted]...\n"):
+            body = body.split("\n", 2)[-1]
+        best, matches = diagnostic(body, pending, 160)
+        if matches:
+            ranked.setdefault(frozenset(matches), (index, best, matches))
+    return sorted(ranked.values(), key=lambda row: len(row[2]), reverse=True)[:4]
+
+
+def focused_excerpt(text, size, focus):
+    fallback = excerpt(text, size)
+    if len(text) <= size or not focus:
+        return fallback
+    terms = focus_terms(focus)
+    if not terms:
+        return fallback
+    best, _ = diagnostic(text, terms, min(240, size // 5))
     if not best or best in fallback:
         return fallback
     # Pay for the extra gap and diagnostic from the middle of the old head/tail.
