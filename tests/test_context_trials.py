@@ -78,3 +78,22 @@ def test_first_handoff_precedes_second_phase(tmp_path, monkeypatch, arm):
     monkeypatch.setattr(ContextEngine, "compact", compact)
     monkeypatch.setattr(Trial, "ask", ask)
     run(tmp_path, 25, 0, arm, profile="repeat")
+
+
+@pytest.mark.parametrize("arm", ["C", "D"])
+def test_no_rule_arms_build_after_history_indexing(tmp_path, monkeypatch, arm):
+    from pico.evaluation.context_trials import run
+
+    observed = []
+
+    def ask(agent, message):
+        agent.session["history"].append(
+            {"role": "user", "content": "Never enable FEATURE_PRIVATE."}
+        )
+        _, meta = agent.context_engine.build(message)
+        observed.append(meta["constraint_count"])
+        return "{}"
+
+    monkeypatch.setattr(Trial, "ask", ask)
+    run(tmp_path, 0, 0, arm)
+    assert observed == [0]
