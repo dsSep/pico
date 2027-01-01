@@ -230,10 +230,8 @@ class ContextEngine:
             separators=(",", ":") if self.adaptive_handoff else None,
         )
 
-    def fit_summary(self, fits):
+    def fit_summary(self, data, full, fits):
         """Project whole facts for this request without mutating the checkpoint."""
-        data = self.summary()
-        full = self.summary_text(data)
         if not full or fits(full):
             return full, 0
         projected = {"partial": True}
@@ -506,7 +504,10 @@ class ContextEngine:
 
         budget.check(render([]))
         visible = [line for i, line in events if i != current]
-        raw = render([self.summary_text(), *optional, *visible])
+        # Keep the projection local. A later build may edit history in place.
+        projected = self.summary()
+        handoff = self.summary_text(projected)
+        raw = render([handoff, *optional, *visible])
         before = budget.count(raw)
         saved = 0
         if before >= budget.limit * 0.6 and self.fold_logs:
@@ -533,7 +534,7 @@ class ContextEngine:
             ]
         candidate = render(
             [
-                self.summary_text(),
+                handoff,
                 *optional,
                 *(line for i, line in events if i != current),
             ]
@@ -547,7 +548,7 @@ class ContextEngine:
                 refs.update(i for fact in facts for i in fact["refs"])
             for ref, text in self.evidence.refresh(refs, slots):
                 required = [
-                    self.summary_text(),
+                    handoff,
                     text,
                     *(excerpt(s, 480) for i, s in events[-2:] if i != current),
                 ]
@@ -562,6 +563,10 @@ class ContextEngine:
             decision, attempt = self.maintain(events, pressure / budget.limit)
             if attempt and attempt.get("evidence_changed"):
                 return self._assemble(request, auto, slots, suffix, attempt)
+            if attempt is not None:
+                # The checkpoint or its evidence may have changed during inference.
+                projected = self.summary()
+                handoff = self.summary_text(projected)
         events = [
             (i, line)
             for i, line in events
@@ -574,7 +579,9 @@ class ContextEngine:
             if budget.count(render(reserve)) > budget.limit:
                 reserve.clear()
         summary, omitted = self.fit_summary(
-            lambda text: budget.count(render([text, *reserve])) <= budget.limit
+            projected,
+            handoff,
+            lambda text: budget.count(render([text, *reserve])) <= budget.limit,
         )
         if summary:
             fixed.append(summary)
