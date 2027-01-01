@@ -22,10 +22,12 @@ ASSIGNMENT = re.compile(
 def ablate(arm):
     if arm == "no_validation":
         return patch.object(compactor, "validate_decision_values", lambda *_: None)
-    if arm == "no_filter":
-        return patch.object(
-            ContextEngine, "current_decisions", lambda self, data, *_: data
-        )
+    if arm in ("window", "no_filter"):
+        # Preserve the original raw-window control across policy changes.
+        overrides = {"hide_superseded": lambda self, events: None}
+        if arm == "no_filter":
+            overrides["current_decisions"] = lambda self, data, *_: data
+        return patch.multiple(ContextEngine, **overrides)
     if arm in ("no_carry", "no_links"):
         original = compactor.carry_user_fact
 

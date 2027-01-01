@@ -14,3 +14,10 @@ def test_policy_controls():
     assert 0 < auto["calls"] < 20
     assert auto["total"] == auto["action"] + auto["summary"]
     assert auto["hits"] == 80
+
+
+def test_auto_corrections_before_and_during_compaction():
+    for size in (4096, 32768):
+        result = measure("auto", 8, size)
+        assert result["hits"] == 80
+        assert result["stale"] == result["stale_calls"] == 0

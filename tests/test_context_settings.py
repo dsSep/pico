@@ -745,3 +745,48 @@ def test_rejected_candidate_never_overrides_active_history(change):
         assert "777" not in engine.summary_text()
     if change == "reset":
         assert not engine.summary()["decisions"]
+
+
+def test_active_replacements_preserve_history_ids_and_recheck_edits():
+    engine = checkpoint()
+    start = len(engine.history)
+    old = {"role": "user", "content": "port=8080"}
+    new = {"role": "user", "content": "port = 8081"}
+    engine.history.extend([old, {"role": "user", "content": "continue"}, new])
+    events = engine.events()
+    assert events[0] == (start, f"[{start} superseded]")
+    assert events[-1][1].endswith("port = 8081")
+    assert old["content"] == "port=8080"
+    new["content"] = "Port = 8081"
+    assert engine.events()[0][1].endswith("port=8080")
+    new["content"] = "port = 8081"
+    engine.adaptive_handoff = False
+    assert engine.events()[0][1].endswith("port=8080")
+
+
+@pytest.mark.parametrize(
+    "role, text",
+    [
+        ("tool", "port=80"),
+        ("assistant", "port=80"),
+        ("user", "port==80"),
+        ("user", "do not set port=80"),
+        ("user", "port=80\nflag=true"),
+    ],
+)
+def test_only_literal_user_settings_supersede(role, text):
+    engine = checkpoint()
+    engine.history.extend(
+        [
+            {"role": "user", "content": "port=8080"},
+            {"role": role, "content": text},
+        ]
+    )
+    assert engine.events()[0][1].endswith("port=8080")
+
+
+def test_new_task_keeps_previous_settings_visible():
+    engine = checkpoint()
+    for text in ("port=8080", "configure the other service", "port=9000"):
+        engine.history.append({"role": "user", "content": text})
+    assert engine.events()[0][1].endswith("port=8080")

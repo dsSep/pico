@@ -183,7 +183,27 @@ class ContextEngine:
             status = item.get("tool_status") or ""
             label = f"{label} {status}".strip()
             result.append((index, f"[{index} {label}] {excerpt(args, 500)}\n{content}"))
+        if self.adaptive_handoff:
+            self.hide_superseded(result)
         return result
+
+    def hide_superseded(self, events):
+        """Project only the current run of assignments. Keep IDs and tail slots."""
+        latest = {}
+        history = self.history
+        for pos in range(len(events) - 1, -1, -1):
+            index, _ = events[pos]
+            item = history[index]
+            if item["role"] != "user":
+                continue
+            text = item["content"].strip()
+            if CONTINUATION.fullmatch(text):
+                continue
+            key = self.setting_key(text)
+            if key is None:
+                break
+            if latest.setdefault(key, text) != text:
+                events[pos] = (index, f"[{index} superseded]")
 
     def current_decisions(self, data, latest=None):
         """Hide literal user assignments superseded by a later user assignment."""
