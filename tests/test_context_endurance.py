@@ -26,3 +26,11 @@ def test_independent_controls_and_rollback():
             {4, 9, 14, 19} if scenario == "conflict" else set()
         )
         assert all(r["summary_input"] > 0 and r["action_input"] > 0 for r in rows)
+
+
+def test_no_gain_retry_preserves_settings_across_twenty_steps():
+    rows = replay("full", "omit", 4096, len, 4)
+    assert rows[0]["reason"] == "no gain"
+    assert rows[1]["fallback"] == 0
+    assert [row["correct"] for row in rows] == [4] * 20
+    assert all(row["calls"] == 1 for row in rows)

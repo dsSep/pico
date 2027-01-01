@@ -106,6 +106,7 @@ class ContextEngine:
         self.attempt = {}
         self.cooldown = 0
         self._rule_cache = {}
+        self.pending_settings = {}
 
     @property
     def state(self):

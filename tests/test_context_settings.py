@@ -700,3 +700,48 @@ def test_equivalent_duration_reuses_user_units(original, wording):
 def test_duration_conversion_never_rounds(wording):
     engine = checkpoint()
     assert cite(engine, "next", wording)["reason"] == "conflicting assignment"
+
+
+def rejected_checkpoint():
+    engine = checkpoint()
+    engine.state.update(cursor=0, summary={})
+    engine.history[-1]["content"] = "x"
+    engine.agent.model_client = FakeModelClient(
+        [
+            json.dumps(
+                {
+                    "goal": [fact(0, "configure")],
+                    "next": [fact(5, "check")],
+                    "decisions": [fact(i, v) for i, v in enumerate(VALUES, 1)],
+                }
+            )
+        ]
+    )
+    before = json.dumps(engine.agent.session)
+    result = engine.compact()
+    assert result["reason"] == "no gain"
+    assert json.dumps(engine.agent.session) == before
+    return engine
+
+
+@pytest.mark.parametrize(
+    "change", ["none", "role", "edit", "redact", "ignore", "reset", "supersede"]
+)
+def test_rejected_candidate_never_overrides_active_history(change):
+    engine = rejected_checkpoint()
+    if change == "role":
+        engine.history[2]["role"] = "tool"
+    elif change == "edit":
+        engine.history[2]["content"] = "timeout=777 ms"
+    elif change == "redact":
+        engine.agent.redact_text = lambda s: s.replace("347", "[hidden]")
+    elif change == "ignore":
+        engine.state["ignored"] = [VALUES[1]]
+    elif change == "reset":
+        engine.reset()
+    update(engine, "timeout=777 ms" if change == "supersede" else "continue")
+    assert ("347" in engine.summary_text()) == (change == "none")
+    if change == "edit":
+        assert "777" not in engine.summary_text()
+    if change == "reset":
+        assert not engine.summary()["decisions"]

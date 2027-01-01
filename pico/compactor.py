@@ -355,6 +355,19 @@ def linked_settings(engine, previous):
             yield ref, text
 
 
+def remember_no_gain(engine, summary, sent):
+    """Only keep verbatim settings for the next attempt, never the rejected summary."""
+    mentions = task_mentions(summary)
+    return {
+        ref: text
+        for ref, text in sent.items()
+        if engine.setting_key(text) is not None
+        and text not in engine.state.get("ignored", [])
+        and engine.agent.redact_text(text) == text
+        and mentions.get(ref) == [("decisions", {"refs": [ref], "text": text})]
+    }
+
+
 def carry_user_fact(engine, summary, before, manual, sent, links):
     """Recover verbatim facts, newest first, without displacing the new summary."""
     previous = engine.state.get("summary", {})
@@ -367,7 +380,10 @@ def carry_user_fact(engine, summary, before, manual, sent, links):
         by_source.setdefault(ref, []).append(
             ("decisions", {"text": text, "refs": [ref]})
         )
-    if not by_source:
+    retry = {
+        ref for ref, text in engine.pending_settings.items() if sent.get(ref) == text
+    }
+    if not by_source and not retry:
         return summary
 
     citations = task_mentions(summary)
@@ -395,7 +411,7 @@ def carry_user_fact(engine, summary, before, manual, sent, links):
                 confirmed.add(name)
 
     budget = engine.budget
-    for index, text, name in engine.recovery_sources(min(by_source)):
+    for index, text, name in engine.recovery_sources(min(by_source.keys() | retry)):
         if name in keys:
             continue
         if name is not None:
@@ -409,7 +425,7 @@ def carry_user_fact(engine, summary, before, manual, sent, links):
         )
         if updated:
             if (
-                name not in confirmed
+                (name not in confirmed and index not in retry)
                 or sent.get(index) != text
                 or engine.agent.redact_text(text) != text
             ):
@@ -420,7 +436,7 @@ def carry_user_fact(engine, summary, before, manual, sent, links):
         else:
             continue
         if mentions:
-            if name not in confirmed or section != "decisions":
+            if (name not in confirmed and index not in retry) or section != "decisions":
                 continue
             if covers_setting(engine, mentions, text):
                 links.append([index, name])
@@ -445,7 +461,11 @@ def carry_user_fact(engine, summary, before, manual, sent, links):
             and budget.count(engine.minimum + "\n\n" + rendered) > budget.limit
         ):
             continue
-        if updated:
+        if index in retry:
+            engine.attempt["recovered_after_no_gain"] = (
+                engine.attempt.get("recovered_after_no_gain", 0) + 1
+            )
+        elif updated:
             engine.attempt["recovered_updates"] = (
                 engine.attempt.get("recovered_updates", 0) + 1
             )
@@ -479,6 +499,7 @@ def compact(engine, events, focus="", manual=False, *, pressure=None):
 
     engine.notify("Compacting context...")
     trace("compaction_started")
+    deferred = {}
     try:
         summary, cursor, sent = handoff(engine, events, focus)
         old = engine.summary_text()
@@ -493,6 +514,7 @@ def compact(engine, events, focus="", manual=False, *, pressure=None):
         if not manual:
             engine.budget.check(engine.minimum + "\n\n" + engine.summary_text(summary))
         if after >= before:
+            deferred = remember_no_gain(engine, summary, sent)
             raise ValueError("no gain")
     except (RuntimeError, OSError, ValueError, TypeError, RecursionError) as error:
         reasons = {
@@ -509,6 +531,7 @@ def compact(engine, events, focus="", manual=False, *, pressure=None):
             "no gain",
         }
         # Trace safe validation categories without provider bodies or model output.
+        engine.pending_settings = deferred
         reason = (
             str(error)
             if type(error) is ValueError and str(error) in reasons
@@ -540,6 +563,7 @@ def compact(engine, events, focus="", manual=False, *, pressure=None):
             )
             trace("compaction_finished")
             raise
+        engine.pending_settings = {}
         agent.session["context_v2"] = updated
         engine.attempt.update(
             status="ok",
