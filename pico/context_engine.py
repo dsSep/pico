@@ -5,6 +5,7 @@ import re
 from dataclasses import asdict, dataclass
 
 from .context_evidence import Evidence
+from .context_settings import linked_settings, setting_key
 from .context_stats import ContextStats
 from .log_focus import (
     can_shorten,
@@ -20,10 +21,6 @@ SEPARATOR = "\n\n"
 CONTINUATION = re.compile(
     r"(?:(?:请)?继续|(?:please\s+)?(?:continue|proceed)|go\s+on)[.!。！]?",
     re.IGNORECASE,
-)
-# Keep the grammar narrow. Arbitrary prose can cancel several earlier decisions.
-SETTING = re.compile(
-    r"([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=[ \t]*(?:[0-9]+[ \t]+(?:ms|s|MB|GB)|[A-Za-z0-9_.-]+)"
 )
 RULE = re.compile(
     r"禁止|不得|不能|不允许|不要|必须|务必|保持|仅限|\b(never|must|keep|only|do not|don't)\b",
@@ -205,8 +202,6 @@ class ContextEngine:
         # Links describe the saved checkpoint only, never a new model response.
         hidden = set()
         if data is self.state.get("summary") and self.state.get("setting_links"):
-            from .compactor import linked_settings
-
             linked = dict(self.state["setting_links"])
             valid = dict(linked_settings(self, data))
             for field in ("goal", "next", "completed"):
@@ -321,10 +316,7 @@ class ContextEngine:
             continuing = True
         return None
 
-    @staticmethod
-    def setting_key(text):
-        match = SETTING.fullmatch(text.strip())
-        return match[1] if match else None
+    setting_key = staticmethod(setting_key)
 
     def recovery_sources(self, oldest):
         """Only cross explicit single-setting turns and pure continuations."""
