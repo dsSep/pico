@@ -1,0 +1,16 @@
+"""Run the same correction sequence under each scheduling policy."""
+
+from scripts.context_policy import measure
+
+
+def test_policy_controls():
+    window = measure("window", 8, 32768)
+    assert window["calls"] == window["summary"] == 0
+    assert window["hits"] == 80
+    forced = measure("forced", 8, 8192)
+    assert forced["calls"] == 20 and forced["hits"] == 80
+    assert forced["stale"] == forced["stale_calls"] == 0
+    auto = measure("auto", 8)
+    assert 0 < auto["calls"] < 20
+    assert auto["total"] == auto["action"] + auto["summary"]
+    assert auto["hits"] == 80
