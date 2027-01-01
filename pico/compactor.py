@@ -172,7 +172,18 @@ def sent_assignments(engine, events, cursor, prompt):
     return sent
 
 
-def validate_decision_values(engine, decisions, previous, sent):
+_TASK_PREFIX = re.compile(
+    r"^(?:(?:apply|verify|check|set)\s+(?![\s=])|(?:应用|验证|检查|设置)\s*)",
+    re.IGNORECASE,
+)
+
+
+def assignment_value(text):
+    # Called only after setting_key has checked the assignment grammar.
+    return "".join(text.partition("=")[2].split())
+
+
+def validate_decision_values(engine, data, previous, sent):
     """Check only literal same-key assignments backed by one user event."""
     prior = {
         (f["refs"][0], f["text"])
@@ -180,7 +191,12 @@ def validate_decision_values(engine, decisions, previous, sent):
         if len(f["refs"]) == 1
     }
     prior.update(linked_settings(engine, previous))
-    for item in decisions:
+    candidates = (
+        item
+        for field in ("decisions", "goal", "next", "completed")
+        for item in data[field]
+    )
+    for item in candidates:
         if len(item["refs"]) != 1:
             continue
         ref = item["refs"][0]
@@ -193,12 +209,10 @@ def validate_decision_values(engine, decisions, previous, sent):
         if sent.get(ref) != original and (ref, original) not in prior:
             continue
         key = engine.setting_key(original)
-        if key is None or engine.setting_key(item["text"]) != key:
+        body = _TASK_PREFIX.sub("", item["text"].strip(), count=1)
+        if key is None or engine.setting_key(body) != key:
             continue
-        # The assignment grammar allows horizontal spacing before a unit.
-        expected = original.partition("=")[2].split()
-        actual = item["text"].partition("=")[2].split()
-        if "".join(expected) != "".join(actual):
+        if assignment_value(original) != assignment_value(body):
             raise ValueError("conflicting assignment")
 
 
@@ -258,7 +272,7 @@ def handoff(engine, events, focus):
     if engine.adaptive_handoff:
         data, repairs = normalize(raw, allowed)
         engine.attempt["repairs"] = repairs
-        validate_decision_values(engine, data["decisions"], previous, sent)
+        validate_decision_values(engine, data, previous, sent)
         original_count = len(data["decisions"])
         data = engine.current_decisions(data)
         engine.attempt["superseded_facts"] = original_count - len(data["decisions"])
@@ -272,12 +286,6 @@ def handoff(engine, events, focus):
     return data, cursor, sent
 
 
-_TASK_PREFIX = re.compile(
-    r"^(?:(?:apply|verify|check|set)\s+|(?:应用|验证|检查|设置)\s*)",
-    re.IGNORECASE,
-)
-
-
 def task_mentions(summary):
     mentions = {}
     for field, items in summary.items():
@@ -287,7 +295,7 @@ def task_mentions(summary):
     return mentions
 
 
-def covers_setting(mentions, text):
+def covers_setting(engine, mentions, text):
     """A single affirmative task may stand in for a previously verified setting."""
     if len(mentions) != 1:
         return False
@@ -297,9 +305,10 @@ def covers_setting(mentions, text):
     wording = item["text"].strip()
     body = _TASK_PREFIX.sub("", wording, count=1)
     key, _, value = text.partition("=")
-    left, sep, right = body.partition("=")
-    if sep:
-        return left.strip() == key.strip() and right.strip() == value.strip()
+    if "=" in body:
+        return engine.setting_key(body) == key.strip() and assignment_value(
+            body
+        ) == assignment_value(text)
     return body != wording and body == value.strip()
 
 
@@ -318,7 +327,7 @@ def linked_settings(engine, previous):
             event["role"] == "user"
             and engine.setting_key(text) == key
             and text not in engine.state.get("ignored", [])
-            and covers_setting(mentions.get(ref, []), text)
+            and covers_setting(engine, mentions.get(ref, []), text)
             and engine.agent.redact_text(text) == text
         ):
             yield ref, text
@@ -391,7 +400,7 @@ def carry_user_fact(engine, summary, before, manual, sent, links):
         if mentions:
             if name not in confirmed or section != "decisions":
                 continue
-            if covers_setting(mentions, text):
+            if covers_setting(engine, mentions, text):
                 links.append([index, name])
                 continue
             value = text.partition("=")[2].strip()

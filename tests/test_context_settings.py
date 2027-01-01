@@ -588,3 +588,58 @@ def test_task_links_round_trip_through_session_store(tmp_path):
     state = store.load("task")["context_v2"]
     assert "setting_links" not in state
     assert fact(6, "timeout=999 ms") in state["summary"]["decisions"]
+
+
+@pytest.mark.parametrize("field", ["goal", "next", "completed"])
+@pytest.mark.parametrize(
+    "wording", ["apply timeout=999 s", "验证 timeout=998 ms", "timeout = 999 s"]
+)
+def test_exact_action_cannot_change_user_assignment(field, wording):
+    engine = checkpoint()
+    before = json.dumps(engine.state)
+    result = cite(engine, field, wording)
+    assert (
+        result["status"] == "fallback" and result["reason"] == "conflicting assignment"
+    )
+    assert result["committed_events"] == 0 and json.dumps(engine.state) == before
+    prompt, _ = engine.build("continue")
+    assert "timeout=999 ms" in prompt and wording not in prompt
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "compare timeout=998 ms vs 999 ms",
+        "verify retries=998",
+        "check timeout=999ms if enabled",
+        "avoid timeout=100 s",
+    ],
+)
+def test_task_validation_does_not_infer_prose_or_other_keys(wording):
+    engine = checkpoint()
+    assert cite(engine, "next", wording)["status"] == "ok"
+    assert "setting_links" not in engine.state
+
+
+def test_unit_spacing_keeps_verified_task_across_compression():
+    engine = checkpoint()
+    assert cite(engine, "next", "check timeout=999ms")["status"] == "ok"
+    update(engine, "continue")
+    assert fact(6, "timeout=999 ms") in engine.summary()["decisions"]
+
+
+def test_action_word_can_also_be_a_setting_name():
+    engine = checkpoint(["set = 1"])
+    engine.history.append({"role": "tool", "name": "search", "content": "log" * 350})
+    engine.agent.model_client = FakeModelClient(
+        [
+            json.dumps(
+                {
+                    "goal": [fact(0, "configure")],
+                    "next": [fact(3, "test")],
+                    "decisions": [fact(1, "set = 2")],
+                }
+            )
+        ]
+    )
+    assert engine.compact()["reason"] == "conflicting assignment"
