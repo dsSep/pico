@@ -41,3 +41,29 @@ def test_new_checkpoint_visible_in_same_call():
     engine.maintain = commit
     prompt, _ = engine.build("inspect", auto=True)
     assert "fresh" in prompt and "timeout=347 ms" not in prompt
+
+
+def test_covered_tools_are_not_scanned_twice():
+    class History(list):
+        reads = 0
+
+        def __getitem__(self, index):
+            self.reads += 1
+            return super().__getitem__(index)
+
+    engine = fixture(10000, "stable")
+    history = History(engine.history)
+    engine.agent.session["history"] = history
+    prompt, _ = engine.build("inspect")
+    assert "timeout=347 ms" in prompt
+    assert history.reads < 50
+
+
+def test_index_includes_current_user_and_does_not_escape_build():
+    engine = fixture(100, "stable")
+    engine.history.append({"role": "user", "content": "timeout=999 ms"})
+    prompt, _ = engine.build("timeout=999 ms")
+    assert "timeout=347 ms" not in prompt
+    assert prompt.count("timeout=999 ms") == 1
+    engine.history.pop()
+    assert "timeout=347 ms" in engine.summary_text()

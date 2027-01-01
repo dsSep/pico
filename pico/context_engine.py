@@ -111,7 +111,7 @@ class ContextEngine:
             self.state["pins"].append(text)
             self.agent.session_store.save(self.agent.session)
 
-    def rule_views(self, exclude=None):
+    def rule_views(self, exclude=None, *, settings=None):
         """Return prompt rules and the full count from one pass over user messages."""
         rules = list(self.state["pins"])
         excluded = ()
@@ -120,6 +120,10 @@ class ContextEngine:
             if event["role"] != "user":
                 continue
             text = event["content"]
+            if settings and "=" in text:
+                key = self.setting_key(text)
+                if key in settings:
+                    settings[key] = index
             parsed = self._rule_cache.get(text)
             if parsed is None:
                 parsed = parse_constraints(text)
@@ -167,7 +171,7 @@ class ContextEngine:
             result.append((index, f"[{index} {label}] {excerpt(args, 500)}\n{content}"))
         return result
 
-    def current_decisions(self, data):
+    def current_decisions(self, data, latest=None):
         """Hide literal user assignments superseded by a later user assignment."""
         if not self.adaptive_handoff:
             return data
@@ -182,15 +186,18 @@ class ContextEngine:
                 sources[pos] = (key, refs[0])
         if not sources:
             return data
-        latest = {}
-        for index in range(
-            len(self.history) - 1, min(i for _, i in sources.values()), -1
-        ):
-            event = self.history[index]
-            if event["role"] == "user":
-                key = self.setting_key(event["content"])
-                if key is not None:
-                    latest.setdefault(key, index)
+        if latest is None:
+            # Standalone reads and post-inference checks have no build-local index.
+            latest = {}
+            history = self.history
+            for index in range(
+                len(history) - 1, min(i for _, i in sources.values()), -1
+            ):
+                event = history[index]
+                if event["role"] == "user" and "=" in event["content"]:
+                    key = self.setting_key(event["content"])
+                    if key is not None:
+                        latest.setdefault(key, index)
         hidden = {
             pos for pos, (key, ref) in sources.items() if latest.get(key, ref) > ref
         }
@@ -203,7 +210,7 @@ class ContextEngine:
             ],
         }
 
-    def summary(self):
+    def summary(self, *, settings=None):
         def current(fact):
             stale = [i for i in fact["refs"] if self.evidence.stale(i)]
             if stale:
@@ -216,7 +223,7 @@ class ContextEngine:
         return {
             k: [current(fact) for fact in items]
             for k, items in self.current_decisions(
-                self.state.get("summary", {})
+                self.state.get("summary", {}), settings
             ).items()
         }
 
@@ -487,7 +494,14 @@ class ContextEngine:
         )
         if current is not None and self.history[current]["content"] != request:
             current = None
-        rules, constraint_count = self.rule_views(current)
+        # Track only keys that could invalidate a checkpoint decision.
+        settings = {}
+        if self.adaptive_handoff:
+            for fact in self.state.get("summary", {}).get("decisions", []):
+                key = self.setting_key(fact["text"])
+                if key is not None:
+                    settings[key] = -1
+        rules, constraint_count = self.rule_views(current, settings=settings)
         fixed, workspace = self.baseline(current, rules)
         end = "Current user request:\n" + request + suffix
         # Inherit only the search terms for a standalone continuation. Keep the
@@ -505,7 +519,7 @@ class ContextEngine:
         budget.check(render([]))
         visible = [line for i, line in events if i != current]
         # Keep the projection local. A later build may edit history in place.
-        projected = self.summary()
+        projected = self.summary(settings=settings)
         handoff = self.summary_text(projected)
         raw = render([handoff, *optional, *visible])
         before = budget.count(raw)
