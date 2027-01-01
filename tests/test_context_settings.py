@@ -292,3 +292,59 @@ def test_auto_compaction_keeps_correction_after_resume():
     assert fact(6, "timeout=999 ms") in restored.summary()["decisions"]
     assert "999" in restored.build("continue")[0]
     assert len(engine.agent.model_client.prompts) == 1
+
+
+def cite(engine, field, wording, *, correction=True, extra=None):
+    if correction:
+        engine.history.append({"role": "user", "content": "timeout=999 ms"})
+    engine.history.append({"role": "tool", "name": "search", "content": "log" * 350})
+    data = {
+        "goal": [fact(0, "configure")],
+        "next": [fact(len(engine.history) - 1, "test")],
+    }
+    data.setdefault(field, []).append(fact(6 if correction else 2, wording))
+    data.update(extra or {})
+    engine.agent.model_client = FakeModelClient([json.dumps(data)])
+    result = engine.compact()
+    assert len(engine.agent.model_client.prompts) == 1
+    return result
+
+
+@pytest.mark.parametrize("field", ["goal", "next", "completed"])
+@pytest.mark.parametrize("correction", [True, False])
+def test_citation_without_value_does_not_erase_setting(field, correction):
+    engine = checkpoint()
+    text = "timeout=999 ms" if correction else VALUES[1]
+    result = cite(engine, field, "verify timeout", correction=correction)
+    assert result["status"] == "ok"
+    assert fact(6 if correction else 2, text) in engine.summary()["decisions"]
+    assert result["recovered_citations"] == 1
+    for _ in range(2):
+        update(engine, "continue")
+        prompt, _ = engine.build("continue")
+        assert prompt.count(text) == 1
+
+
+@pytest.mark.parametrize(
+    "field,wording",
+    [
+        ("decisions", "choose a replacement"),
+        ("excluded", "unsafe"),
+        ("blockers", "not approved"),
+        ("goal", "apply timeout=999 ms"),
+        ("next", "verify 999 ms"),
+        ("completed", "timeout = 999 ms"),
+    ],
+)
+def test_citations_with_values_or_ambiguous_status_are_not_duplicated(field, wording):
+    engine = checkpoint()
+    result = cite(engine, field, wording)
+    assert result["status"] == "ok"
+    assert fact(6, "timeout=999 ms") not in engine.summary()["decisions"]
+    assert not result.get("recovered_citations")
+
+
+def test_other_sections_can_veto_generic_citation():
+    engine = checkpoint()
+    cite(engine, "next", "check settings", extra={"excluded": [fact(6, "rejected")]})
+    assert fact(6, "timeout=999 ms") not in engine.summary()["decisions"]

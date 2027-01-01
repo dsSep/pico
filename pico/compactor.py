@@ -249,7 +249,11 @@ def carry_user_fact(engine, summary, before, manual, sent):
     if not by_source:
         return summary
 
-    supplied = {i for items in summary.values() for f in items for i in f["refs"]}
+    citations = {}
+    for field, items in summary.items():
+        for item in items:
+            for ref in item["refs"]:
+                citations.setdefault(ref, []).append((field, item["text"]))
     keys = {engine.setting_key(f["text"]) for f in summary["decisions"]}
     keys.discard(None)
     ignored = set(engine.state.get("ignored", []))
@@ -277,8 +281,22 @@ def carry_user_fact(engine, summary, before, manual, sent):
             continue
         if name is not None:
             keys.add(name)
-        if index in supplied or text in ignored:
+        if text in ignored:
             continue
+        mentions = citations.get(index)
+        if mentions:
+            # A task like "verify settings" cites a source but omits its value.
+            # Preserve explicit decisions, exclusions and ambiguous statuses.
+            if name not in confirmed:
+                continue
+            value = text.partition("=")[2].strip()
+            if any(
+                field not in {"goal", "next", "completed"}
+                or "=" in wording
+                or value in wording
+                for field, wording in mentions
+            ):
+                continue
         matches = by_source.get(index, [])
         updated = (
             engine.attempt["before_cursor"] <= index < engine.attempt["sent_until"]
@@ -310,6 +328,10 @@ def carry_user_fact(engine, summary, before, manual, sent):
         if updated:
             engine.attempt["recovered_updates"] = (
                 engine.attempt.get("recovered_updates", 0) + 1
+            )
+        if mentions:
+            engine.attempt["recovered_citations"] = (
+                engine.attempt.get("recovered_citations", 0) + 1
             )
         engine.attempt["carried_facts"] += 1
         engine.attempt["summary_size"] = size
