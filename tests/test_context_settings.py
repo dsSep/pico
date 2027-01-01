@@ -674,3 +674,29 @@ def test_unrelated_units_and_prose_do_not_trigger_duration_conflict(wording):
     engine = checkpoint()
     assert cite(engine, "next", wording)["status"] == "ok"
     assert "setting_links" not in engine.state
+
+
+@pytest.mark.parametrize(
+    "original,wording",
+    [
+        ("1000 ms", "verify 1 s"),
+        ("1s", "check 1000ms"),
+        ("3000ms", "apply timeout=3s"),
+        ("0 s", "verify 0ms"),
+        ("001 s", "timeout=1000 ms"),
+    ],
+)
+def test_equivalent_duration_reuses_user_units(original, wording):
+    value = "timeout=" + original
+    engine = checkpoint(["database=sqlite", value, "api.version=v2", "batch_size=121"])
+    result = cite(engine, "next", wording, correction=False)
+    assert result["status"] == "ok"
+    assert fact(2, value) not in engine.summary()["decisions"]
+    update(engine, "continue")
+    assert fact(2, value) in engine.summary()["decisions"]
+
+
+@pytest.mark.parametrize("wording", ["verify 1s", "timeout=001 s", "check 0ms"])
+def test_duration_conversion_never_rounds(wording):
+    engine = checkpoint()
+    assert cite(engine, "next", wording)["reason"] == "conflicting assignment"

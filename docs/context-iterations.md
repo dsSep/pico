@@ -478,3 +478,14 @@ python -m pytest -q tests/test_context_settings.py tests/test_handoff_continuity
 ~~~shell
 python -m pytest -q tests/test_context_settings.py tests/test_handoff_continuity.py
 ~~~
+
+## 第四十七轮，区分单位变化和时长变化
+
+V46 会把 1000 ms 写成 1 s 的等价表述也判为冲突。V47 仅对非负整数加 ms 或 s 的时长做精确换算。比较时把秒的十进制数字补三个零、去掉前导零，零值单独保留。没有浮点舍入，也不需要解析超长整数。恢复时保留用户的原始单位。五个等价表达从 0/5 变为 5/5，三个近似但不相等的表达仍全部拦截。小数、分钟和自然语言换算不在此次范围内。
+
+为统一前两节的测试口径，将 V47 的 tests/test_context_settings.py 与 tests/test_handoff_continuity.py 复制到六个版本的独立导出目录，分别用 python -m pytest -q 执行这两个文件。下表只比较同一组 152 条专项用例，其中包括新增检查点格式和保护条件。各版测试通过数不能替代真实模型的任务成功率。
+
+| 版本 | V42 | V43 | V44 | V45 | V46 | V47 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 通过数 | 105 | 120 | 128 | 139 | 147 | 152 |
+| 失败数 | 47 | 32 | 24 | 13 | 5 | 0 |

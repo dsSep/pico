@@ -181,6 +181,15 @@ _TASK_PREFIX = re.compile(
 _DURATION = re.compile(r"([0-9]+)[ \t]*(ms|s)")
 
 
+def milliseconds(value):
+    """Normalize integer durations exactly, without float rounding or integer size limits."""
+    match = _DURATION.fullmatch(value)
+    if not match:
+        return None
+    digits = match[1] + ("000" if match[2] == "s" else "")
+    return digits.lstrip("0") or "0"
+
+
 def setting_match(engine, text, wording):
     """True for agreement, False for a literal conflict, None if not comparable."""
     key = engine.setting_key(text)
@@ -189,19 +198,21 @@ def setting_match(engine, text, wording):
     wording = wording.strip()
     body = _TASK_PREFIX.sub("", wording, count=1)
     value = text.partition("=")[2].strip()
-    if "=" in body:
+    named = "=" in body
+    if named:
         if engine.setting_key(body) != key:
             return None
-        return "".join(body.partition("=")[2].split()) == "".join(value.split())
-    if body == wording:
+        body = body.partition("=")[2].strip()
+    elif body == wording:
         return None
     if body == value:
         return True
-    # A bare duration is comparable only when the user also gave a duration.
-    original = _DURATION.fullmatch(value)
-    stated = _DURATION.fullmatch(body)
-    if original and stated:
-        return original.groups() == stated.groups()
+    original = milliseconds(value)
+    stated = milliseconds(body)
+    if original is not None and stated is not None:
+        return original == stated
+    if named:
+        return "".join(body.split()) == "".join(value.split())
     return None
 
 
