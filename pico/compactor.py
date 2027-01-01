@@ -149,24 +149,55 @@ def pack_events(engine, header, events, focus, allowed):
 
 def sent_assignments(engine, events, cursor, prompt):
     """Only trust complete user events that survived clipping and redaction."""
-    if not engine.adaptive_handoff or not engine.state.get("summary", {}).get(
-        "decisions"
-    ):
+    if not engine.adaptive_handoff:
         return {}
-    lines = set(prompt.split("\n"))
+    lines = None
     sent = {}
     for index, line in events:
         if index >= cursor:
             break
+        if not 0 <= index < len(engine.history):
+            continue
         event = engine.history[index]
         if event["role"] != "user" or "=" not in event["content"]:
             continue
+        if lines is None:
+            lines = set(prompt.split("\n"))
         if (
             line.endswith("\n" + event["content"])
             and json.dumps([index, line], ensure_ascii=False) in lines
         ):
             sent[index] = event["content"].strip()
     return sent
+
+
+def validate_decision_values(engine, decisions, previous, sent):
+    """Check only literal same-key assignments backed by one user event."""
+    prior = {
+        (f["refs"][0], f["text"])
+        for f in previous.get("decisions", [])
+        if len(f["refs"]) == 1
+    }
+    for item in decisions:
+        if len(item["refs"]) != 1:
+            continue
+        ref = item["refs"][0]
+        if not 0 <= ref < len(engine.history):
+            continue
+        source = engine.history[ref]
+        if source["role"] != "user":
+            continue
+        original = source["content"].strip()
+        if sent.get(ref) != original and (ref, original) not in prior:
+            continue
+        key = engine.setting_key(original)
+        if key is None or engine.setting_key(item["text"]) != key:
+            continue
+        # The assignment grammar allows horizontal spacing before a unit.
+        expected = original.partition("=")[2].split()
+        actual = item["text"].partition("=")[2].split()
+        if "".join(expected) != "".join(actual):
+            raise ValueError("conflicting assignment")
 
 
 def handoff(engine, events, focus):
@@ -225,6 +256,7 @@ def handoff(engine, events, focus):
     if engine.adaptive_handoff:
         data, repairs = normalize(raw, allowed)
         engine.attempt["repairs"] = repairs
+        validate_decision_values(engine, data["decisions"], previous, sent)
         original_count = len(data["decisions"])
         data = engine.current_decisions(data)
         engine.attempt["superseded_facts"] = original_count - len(data["decisions"])
@@ -261,7 +293,9 @@ def carry_user_fact(engine, summary, before, manual, sent):
     # assignment must cite its own transmitted event, never the old reference.
     confirmed = set()
     for ref, matches in by_source.items():
-        if len(matches) != 1 or not 0 <= ref < engine.attempt["before_cursor"]:
+        if len(matches) != 1 or not 0 <= ref < min(
+            engine.attempt["before_cursor"], len(engine.history)
+        ):
             continue
         section, fact = matches[0]
         source = engine.history[ref]
@@ -382,6 +416,7 @@ def compact(engine, events, focus="", manual=False, *, pressure=None):
             "invalid fact",
             "empty fact",
             "unknown reference",
+            "conflicting assignment",
             "no room",
             "summary too large",
             "no gain",

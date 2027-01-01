@@ -348,3 +348,63 @@ def test_other_sections_can_veto_generic_citation():
     engine = checkpoint()
     cite(engine, "next", "check settings", extra={"excluded": [fact(6, "rejected")]})
     assert fact(6, "timeout=999 ms") not in engine.summary()["decisions"]
+
+
+@pytest.mark.parametrize(
+    "correction,wrong",
+    [
+        (True, "timeout=998 ms"),
+        (True, "timeout=999 s"),
+        (False, "timeout=346 ms"),
+        (False, "timeout=347 s"),
+    ],
+)
+def test_conflicting_literal_never_replaces_checkpoint(correction, wrong):
+    engine = checkpoint()
+    before = json.dumps(engine.state)
+    result = cite(engine, "decisions", wrong, correction=correction)
+    assert (
+        result["status"] == "fallback" and result["reason"] == "conflicting assignment"
+    )
+    assert json.dumps(engine.state) == before and result["committed_events"] == 0
+    prompt, _ = engine.build("continue")
+    assert wrong not in prompt and ("999 ms" if correction else "347 ms") in prompt
+    assert wrong not in json.dumps(result)
+
+
+def test_first_summary_with_wrong_user_value_is_rejected():
+    engine = checkpoint()
+    engine.state.update(cursor=0, summary={})
+    engine.agent.model_client = FakeModelClient(
+        [
+            json.dumps(
+                {
+                    "goal": [fact(0, "configure")],
+                    "next": [fact(5, "test")],
+                    "decisions": [fact(2, "timeout=348 ms")],
+                }
+            )
+        ]
+    )
+    result = engine.compact()
+    assert result["status"] == "fallback" and engine.state["cursor"] == 0
+    assert "timeout=347 ms" in engine.build("continue")[0]
+
+
+@pytest.mark.parametrize(
+    "wording", ["timeout = 999 ms", "timeout=999ms", "check timeout", "retries=2"]
+)
+def test_formatted_or_unrelated_decision_does_not_trigger_conflict(wording):
+    engine = checkpoint()
+    assert cite(engine, "decisions", wording)["status"] == "ok"
+
+
+def test_multiple_sources_do_not_imply_a_single_literal():
+    engine = checkpoint()
+    result = cite(
+        engine,
+        "next",
+        "verify",
+        extra={"decisions": [{"text": "timeout=1000 ms", "refs": [0, 6]}]},
+    )
+    assert result["status"] == "ok"

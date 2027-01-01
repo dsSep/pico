@@ -79,7 +79,9 @@ def test_survives_repeated_omission(text, section):
     [
         {"role": "tool"},
         {"role": "assistant"},
-        {"wording": "timeout=348"},
+        # Conflicting literals now fail before commit. Exercise a non-verbatim
+        # but equivalent assignment here to keep testing later omission.
+        {"wording": "timeout = 347"},
         {"correction": "change timeout to 999"},
         {"replacement": "new decision"},
         {"section": "completed"},
