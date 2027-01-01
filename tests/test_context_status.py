@@ -190,8 +190,33 @@ def test_event_ids_reconstruct_the_window_without_logging_content():
 
 def test_manual_no_room_never_reports_sent_events():
     engine = engine_with_history()
+    engine.budget.limit = 1800
     engine.history.append({"role": "tool", "name": "search", "content": "x" * 3800})
     result = engine.compact()
     assert result["reason"] == "no room"
     assert result["trigger"] == "manual" and result["sent_until"] is None
+    assert not engine.agent.model_client.prompts
+
+
+def test_manual_retry_fits_one_tool_and_stops_at_its_id():
+    engine = engine_with_history()
+    engine.history.extend(
+        [
+            {"role": "tool", "name": "search", "content": "start" + "x" * 3800 + "end"},
+            {"role": "user", "content": "later"},
+        ]
+    )
+    result = engine.compact()
+    assert result["sent_until"] == 1
+    (prompt,) = engine.agent.model_client.prompts
+    assert "start" in prompt and "end" in prompt and "[omitted]" in prompt
+    assert "later" not in prompt and prompt.endswith("Allowed refs: [0]")
+    engine.budget.check(prompt)
+    assert engine.state["cursor"] == 0  # The fake reply is invalid.
+
+
+def test_manual_retry_never_shortens_user_instructions_to_fit():
+    engine = engine_with_history()
+    engine.history.append({"role": "user", "content": "x" * 3800})
+    assert engine.compact()["reason"] == "no room"
     assert not engine.agent.model_client.prompts

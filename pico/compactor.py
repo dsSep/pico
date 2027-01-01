@@ -91,7 +91,7 @@ def normalize(raw, allowed):
     return data, repairs
 
 
-def pack_events(engine, header, events, focus, allowed):
+def pack_events(engine, header, events, focus, allowed, *, retry_tools=False):
     """Fit a prefix and its reference list, committing only accepted IDs."""
     budget = engine.budget
     lines = []
@@ -139,6 +139,19 @@ def pack_events(engine, header, events, focus, allowed):
                 dense += budget.dense_bytes(str(index))
             cost = budget.estimate_bytes(total, dense)
         if cost > budget.limit:
+            # One local retry at the automatic window's log size. End the
+            # prefix here so no later event can jump over the blocked one.
+            if (
+                retry_tools
+                and len(line) > 1200
+                and engine.history[index]["role"] == "tool"
+            ):
+                smaller = engine.tool_excerpt(index, line, 1200, focus)
+                pair = json.dumps([index, smaller], ensure_ascii=False)
+                trial = "\n".join([header, *lines, pair, references(allowed | {index})])
+                if budget.count(trial) <= budget.limit:
+                    allowed.add(index)
+                    return trial, index + 1
             break
         if split:
             prefix_cost += (
@@ -185,7 +198,14 @@ def handoff(engine, events, focus):
         + json.dumps({"prior": previous, "focus": focus[:400]}, ensure_ascii=False)
     )
     selection = engine.handoff_focus(focus) if engine.attempt["manual"] else focus
-    packed, cursor = pack_events(engine, header, events, selection, allowed)
+    packed, cursor = pack_events(
+        engine,
+        header,
+        events,
+        selection,
+        allowed,
+        retry_tools=engine.adaptive_handoff and engine.attempt["manual"],
+    )
     prompt = engine.agent.redact_text(packed)
     budget.check(prompt)
     sent = sent_assignments(engine, events, cursor, prompt)

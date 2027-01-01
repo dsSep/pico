@@ -21,3 +21,10 @@ def test_auto_corrections_before_and_during_compaction():
         result = measure("auto", 8, size)
         assert result["hits"] == 80
         assert result["stale"] == result["stale_calls"] == 0
+
+
+def test_manual_long_log_does_not_block_the_same_prefix_forever():
+    result = measure("forced", 96)
+    assert result["calls"] == 20
+    assert result["hits"] == 80
+    assert result["stale"] == result["stale_calls"] == 0
