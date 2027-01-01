@@ -43,7 +43,8 @@ def test_new_checkpoint_visible_in_same_call():
     assert "fresh" in prompt and "timeout=347 ms" not in prompt
 
 
-def test_covered_tools_are_not_scanned_twice():
+@pytest.mark.parametrize("message", ["inspect", "continue"])
+def test_covered_tools_are_not_scanned_twice(message):
     class History(list):
         reads = 0
 
@@ -54,7 +55,7 @@ def test_covered_tools_are_not_scanned_twice():
     engine = fixture(10000, "stable")
     history = History(engine.history)
     engine.agent.session["history"] = history
-    prompt, _ = engine.build("inspect")
+    prompt, _ = engine.build(message)
     assert "timeout=347 ms" in prompt
     assert history.reads < 50
 
@@ -67,3 +68,21 @@ def test_index_includes_current_user_and_does_not_escape_build():
     assert prompt.count("timeout=999 ms") == 1
     engine.history.pop()
     assert "timeout=347 ms" in engine.summary_text()
+
+
+@pytest.mark.parametrize("mode", ["stable", "empty", "changed"])
+@pytest.mark.parametrize(
+    "request_text", ["continue", "请继续。", "inspect", "continue with 999"]
+)
+def test_index_matches_reverse_search_including_checkpoint_boundary(mode, request_text):
+    engine = fixture(64, mode)
+    expected = request_text
+    if request_text in ("continue", "请继续。"):
+        expected = engine.handoff_focus("", continuing=True) or request_text
+    with patch.object(engine, "events", wraps=engine.events) as events:
+        engine.build(request_text)
+        events.assert_called_once_with(expected)
+    engine.history.append({"role": "user", "content": "specific detail"})
+    with patch.object(engine, "events", wraps=engine.events) as events:
+        engine.build("continue")
+        events.assert_called_once_with("specific detail")

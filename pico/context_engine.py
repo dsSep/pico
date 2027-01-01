@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 
 from .context_evidence import Evidence
 from .context_stats import ContextStats
@@ -66,6 +66,14 @@ def parse_constraints(text):
     )
 
 
+@dataclass
+class _HistoryIndex:
+    """Positions are valid only for the current pass over user messages."""
+
+    settings: dict[str, int]
+    instruction: int | None = None
+
+
 class ContextEngine:
     def __init__(
         self,
@@ -111,7 +119,7 @@ class ContextEngine:
             self.state["pins"].append(text)
             self.agent.session_store.save(self.agent.session)
 
-    def rule_views(self, exclude=None, *, settings=None):
+    def rule_views(self, exclude=None, *, lookup=None):
         """Return prompt rules and the full count from one pass over user messages."""
         rules = list(self.state["pins"])
         excluded = ()
@@ -120,15 +128,21 @@ class ContextEngine:
             if event["role"] != "user":
                 continue
             text = event["content"]
-            if settings and "=" in text:
-                key = self.setting_key(text)
-                if key in settings:
-                    settings[key] = index
-            parsed = self._rule_cache.get(text)
-            if parsed is None:
-                parsed = parse_constraints(text)
-                self._rule_cache[text] = parsed
-            active[text] = parsed
+            cached = self._rule_cache.get(text)
+            if cached is None:
+                cached = (
+                    parse_constraints(text),
+                    CONTINUATION.fullmatch(text.strip()) is not None,
+                    self.setting_key(text) if "=" in text else None,
+                )
+                self._rule_cache[text] = cached
+            active[text] = cached
+            parsed, continuation, key = cached
+            if lookup is not None:
+                if not continuation:
+                    lookup.instruction = index
+                if key is not None and key in lookup.settings:
+                    lookup.settings[key] = index
             if index == exclude:
                 excluded = parsed
             else:
@@ -501,14 +515,19 @@ class ContextEngine:
                 key = self.setting_key(fact["text"])
                 if key is not None:
                     settings[key] = -1
-        rules, constraint_count = self.rule_views(current, settings=settings)
+        lookup = _HistoryIndex(settings)
+        rules, constraint_count = self.rule_views(current, lookup=lookup)
         fixed, workspace = self.baseline(current, rules)
         end = "Current user request:\n" + request + suffix
         # Inherit only the search terms for a standalone continuation. Keep the
         # actual user message, rules and memory query unchanged.
         selection = request
         if self.adaptive_handoff and CONTINUATION.fullmatch(request.strip()):
-            selection = self.handoff_focus("", continuing=True) or request
+            index = lookup.instruction
+            if index is not None and (
+                index >= self.state["cursor"] or self.state.get("summary")
+            ):
+                selection = self.history[index]["content"] or request
         events = self.events(selection)
         # Keep the current user event eligible as a source for compaction, but render it once.
         optional = ["Workspace:\n" + workspace, *self.optional(request)]
