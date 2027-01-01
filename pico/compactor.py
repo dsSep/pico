@@ -179,6 +179,7 @@ def validate_decision_values(engine, decisions, previous, sent):
         for f in previous.get("decisions", [])
         if len(f["refs"]) == 1
     }
+    prior.update(linked_settings(engine, previous))
     for item in decisions:
         if len(item["refs"]) != 1:
             continue
@@ -316,6 +317,7 @@ def linked_settings(engine, previous):
         if (
             event["role"] == "user"
             and engine.setting_key(text) == key
+            and text not in engine.state.get("ignored", [])
             and covers_setting(mentions.get(ref, []), text)
             and engine.agent.redact_text(text) == text
         ):

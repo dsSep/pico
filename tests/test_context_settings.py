@@ -513,3 +513,78 @@ def test_link_cannot_bypass_new_redaction():
     engine.agent.redact_text = lambda s: s.replace("999", "[hidden]")
     update(engine, "continue")
     assert "999" not in engine.summary_text()
+
+
+@pytest.mark.parametrize("field", ["goal", "next", "completed"])
+def test_replaced_task_value_hidden_before_and_after_fallback(field):
+    engine = checkpoint()
+    cite(engine, field, "apply timeout=999 ms")
+    engine = resume_saved(engine)
+    stored = json.dumps(engine.state)
+    engine.history.append({"role": "user", "content": "timeout=777 ms"})
+    prompt, _ = engine.build("timeout=777 ms")
+    assert "999" not in prompt and prompt.count("777") == 1
+    engine.agent.model_client = FakeModelClient(["{}"])
+    assert engine.compact()["status"] == "fallback"
+    assert "999" not in engine.agent.model_client.prompts[0]
+    assert "999" not in engine.summary_text()
+    assert json.dumps(engine.state) == stored
+    engine.history.append({"role": "tool", "name": "search", "content": "log" * 350})
+    save(engine)
+    assert fact(8, "timeout=777 ms") in engine.summary()["decisions"]
+    assert "999" not in engine.summary_text()
+
+
+def test_task_link_does_not_weaken_literal_conflict_check():
+    engine = checkpoint()
+    cite(engine, "next", "verify 999 ms")
+    engine.history.append({"role": "tool", "name": "search", "content": "x" * 1200})
+    engine.agent.model_client = FakeModelClient(
+        [
+            json.dumps(
+                {
+                    "goal": [fact(0, "configure")],
+                    "next": [fact(8, "check")],
+                    "decisions": [fact(6, "timeout=999 s")],
+                }
+            )
+        ]
+    )
+    result = engine.compact()
+    assert (
+        result["status"] == "fallback" and result["reason"] == "conflicting assignment"
+    )
+    assert "999 s" not in engine.summary_text()
+
+
+@pytest.mark.parametrize("change", ["redact", "ignore", "role", "edit"])
+def test_invalidated_link_is_hidden_on_read(change):
+    engine = checkpoint()
+    cite(engine, "next", "verify 999 ms")
+    if change == "redact":
+        engine.agent.redact_text = lambda s: s.replace("999", "[hidden]")
+    elif change == "ignore":
+        engine.state["ignored"] = ["timeout=999 ms"]
+    elif change == "role":
+        engine.history[6]["role"] = "assistant"
+    else:
+        engine.history[6]["content"] = "port=999 ms"
+    assert "999" not in engine.summary_text()
+    assert "999" not in engine.build("inspect")[0]
+
+
+def test_task_links_round_trip_through_session_store(tmp_path):
+    from pico import SessionStore
+
+    engine = checkpoint()
+    store = SessionStore(tmp_path)
+    engine.agent.session_store = store
+    engine.agent.session["id"] = "task"
+    cite(engine, "completed", "apply timeout=999 ms")
+    engine.agent.session = store.load("task")
+    assert engine.agent.session["context_v2"]["setting_links"] == [[6, "timeout"]]
+    engine = ContextEngine(engine.agent, 4096)
+    update(engine, "continue")
+    state = store.load("task")["context_v2"]
+    assert "setting_links" not in state
+    assert fact(6, "timeout=999 ms") in state["summary"]["decisions"]

@@ -199,10 +199,28 @@ class ContextEngine:
                 continue
             source = self.history[refs[0]]
             if source["role"] == "user" and source["content"].strip() == fact["text"]:
-                sources[pos] = (key, refs[0])
-        if not sources:
+                sources["decisions", pos] = (key, refs[0])
+
+        # Links describe the saved checkpoint only, never a new model response.
+        hidden = set()
+        if data is self.state.get("summary") and self.state.get("setting_links"):
+            from .compactor import linked_settings
+
+            linked = dict(self.state["setting_links"])
+            valid = dict(linked_settings(self, data))
+            for field in ("goal", "next", "completed"):
+                for pos, item in enumerate(data.get(field, [])):
+                    refs = item["refs"]
+                    if len(refs) != 1 or refs[0] not in linked:
+                        continue
+                    ref = refs[0]
+                    if ref not in valid:
+                        hidden.add((field, pos))
+                    else:
+                        sources[field, pos] = (linked[ref], ref)
+        if not sources and not hidden:
             return data
-        if latest is None:
+        if sources and latest is None:
             # Standalone reads and post-inference checks have no build-local index.
             latest = {}
             history = self.history
@@ -214,16 +232,16 @@ class ContextEngine:
                     key = self.setting_key(event["content"])
                     if key is not None:
                         latest.setdefault(key, index)
-        hidden = {
+        hidden.update(
             pos for pos, (key, ref) in sources.items() if latest.get(key, ref) > ref
-        }
+        )
         if not hidden:
             return data
         return {
-            **data,
-            "decisions": [
-                f for i, f in enumerate(data["decisions"]) if i not in hidden
-            ],
+            field: [
+                item for pos, item in enumerate(items) if (field, pos) not in hidden
+            ]
+            for field, items in data.items()
         }
 
     def summary(self, *, settings=None):
@@ -513,6 +531,8 @@ class ContextEngine:
         # Track only keys that could invalidate a checkpoint decision.
         settings = {}
         if self.adaptive_handoff:
+            for _, key in self.state.get("setting_links", []):
+                settings[key] = -1
             for fact in self.state.get("summary", {}).get("decisions", []):
                 key = self.setting_key(fact["text"])
                 if key is not None:
