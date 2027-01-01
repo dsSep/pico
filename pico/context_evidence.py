@@ -3,6 +3,7 @@
 import hashlib
 import json
 
+from .log_focus import search_excerpt
 from .token_budget import excerpt
 
 
@@ -36,6 +37,10 @@ class Evidence:
                 "truncated": len(text) > 32768,
             }
             self.pending = (name, dict(args), evidence)
+        # Search has no saved full body. Select before the first irreversible
+        # cut, with the same scan bound used for shell evidence.
+        if name == "search" and len(text) > 3800 and self.engine.adaptive_handoff:
+            return search_excerpt(text, 3800, self.engine.handoff_focus(""))
         return excerpt(text, 3800)
 
     def attach(self, event):

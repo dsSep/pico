@@ -2,7 +2,7 @@
 
 import pytest
 
-from scripts.context_diagnostics import OFFSETS, probe
+from scripts.context_diagnostics import LONG_OFFSETS, OFFSETS, probe
 
 
 @pytest.mark.parametrize("name", ["search", "run_shell"])
@@ -40,3 +40,15 @@ def test_single_failure_survives_both_clipping_stages():
 @pytest.mark.parametrize("options", [{"code": 0}, {"ambiguous": True}, {"stale": True}])
 def test_no_guessing_on_success_ambiguity_or_stale_capture(options):
     assert not probe("run_shell", "empty", 900, **options)[0]
+
+
+@pytest.mark.parametrize("mode", ["explicit", "inherit"])
+@pytest.mark.parametrize("offset", LONG_OFFSETS)
+def test_search_survives_first_capture(mode, offset):
+    assert probe("search", mode, offset, length=8000)[0]
+
+
+def test_search_capture_limits():
+    assert not probe("search", "empty", 4000, length=8000)[0]
+    assert probe("search", "explicit", 4000, length=40000)[0]
+    assert not probe("search", "explicit", 35000, length=40000)[0]

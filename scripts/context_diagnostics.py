@@ -52,6 +52,8 @@ def probe(name, mode, offset, *, stale=False, ambiguous=False, code=1, length=21
         "args": args,
         "content": engine.evidence.capture(name, args, body),
     }
+    if name == "run_shell":
+        event["tool_status"] = "error" if code else "ok"
     engine.evidence.attach(event)
     history.append(event)
     if stale:
@@ -59,7 +61,7 @@ def probe(name, mode, offset, *, stale=False, ambiguous=False, code=1, length=21
     result = engine.compact()
     (sent,) = agent.model_client.prompts
     engine.budget.check(sent)
-    assert "PRIVATE" not in sent
+    assert "PRIVATE" not in sent and "PRIVATE" not in event["content"]
     assert engine.state["cursor"] == 0  # Deliberately invalid reply.
     assert result["sent_until"] == len(history)
     if not stale:
@@ -68,19 +70,34 @@ def probe(name, mode, offset, *, stale=False, ambiguous=False, code=1, length=21
 
 
 OFFSETS = (200, 500, 900, 1300, 1700, 2000)
+LONG_OFFSETS = (200, 1800, 2600, 4000, 5000, 7400)
 
 
 def main():
-    for name in ("run_shell", "search"):
+    all_rows = []
+    for name, length, offsets in (
+        ("run_shell", 2100, OFFSETS),
+        ("search", 2100, OFFSETS),
+        ("search", 8000, LONG_OFFSETS),
+    ):
         for mode in ("explicit", "inherit", "empty"):
-            rows = [probe(name, mode, offset) for offset in OFFSETS]
+            rows = [probe(name, mode, offset, length=length) for offset in offsets]
+            all_rows.extend(rows)
             print(
                 name,
+                length,
                 mode,
                 sum(hit for hit, _ in rows),
                 len(rows),
                 sum(n for _, n in rows),
             )
+
+    print(
+        "ALL",
+        sum(hit for hit, _ in all_rows),
+        len(all_rows),
+        sum(n for _, n in all_rows),
+    )
 
 
 if __name__ == "__main__":

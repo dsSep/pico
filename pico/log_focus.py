@@ -147,7 +147,9 @@ def search_excerpt(text, size, focus):
         return fallback
     terms = focus_terms(focus)
     best, score = "", 0
-    for line in text.splitlines():
+    # Bound first-capture work without treating a cut line as a source match.
+    sample = text if len(text) <= 32768 else text[:32768].rpartition("\n")[0]
+    for line in sample.splitlines():
         if len(line) > min(240, size // 5):
             continue
         match = re.match(r"^(?:[0-9]+:|.*?:[0-9]+:)(.*)$", line)
