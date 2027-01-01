@@ -456,7 +456,9 @@ def carry_user_fact(engine, summary, before, manual, sent, links):
         if size > engine.attempt["summary_limit"]:
             continue
         rendered = engine.summary_text(candidate)
-        if budget.count(rendered) >= before or (
+        # On a retry, measure gain on the whole candidate in compact().
+        # Otherwise omitting a verified setting could masquerade as savings.
+        if (index not in retry and budget.count(rendered) >= before) or (
             not manual
             and budget.count(engine.minimum + "\n\n" + rendered) > budget.limit
         ):

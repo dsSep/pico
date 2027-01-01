@@ -34,3 +34,12 @@ def test_no_gain_retry_preserves_settings_across_twenty_steps():
     assert rows[1]["fallback"] == 0
     assert [row["correct"] for row in rows] == [4] * 20
     assert all(row["calls"] == 1 for row in rows)
+
+
+@pytest.mark.parametrize("repeats", [1, 2])
+def test_retry_cannot_claim_savings_by_dropping_confirmed_settings(repeats):
+    rows = replay("full", "omit", 4096, len, repeats)
+    assert [r["correct"] for r in rows] == [4] * 20
+    assert rows[1]["reason"] == "no gain"
+    assert not rows[-1]["fallback"]
+    assert totals(rows)["calls"] == 20
