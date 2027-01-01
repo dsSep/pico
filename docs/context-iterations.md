@@ -396,3 +396,22 @@ python -m pytest -q tests/test_context_settings.py tests/test_handoff_continuity
 python -m scripts.context_history_cost
 python -m pytest -q tests/test_context_history_cost.py tests/test_context_trials.py tests/test_rule_cache.py tests/test_context_settings.py
 ~~~
+
+## 第四十轮，摘要漏写已经更正的配置
+
+V35 能隐藏被取代的决定，但如果新摘要也没写更正值，原用户事件一旦越过游标，提示词里就会同时缺少新旧值。用同一份测试在 ea7d958 和 V40 回放。
+
+| 验证项 | V39 | V40 |
+| --- | ---: | ---: |
+| 配置与续接专项测试 | 55/61 | 61/61 |
+| timeout=999 ms 在更正后连续三次摘要中的提示词可见次数 | 0/3 | 3/3 |
+| timeout=347 ms 旧值重现次数 | 0/3 | 0/3 |
+| 第三轮摘要大小，UTF-8 字节 | 248 | 285 |
+
+V40 仅处理已有明确用户决定的同名配置。新值必须来自这次实际送给模型的完整用户事件，且输入未被脱敏或截短。若模型没有覆盖该事件或同键决定，按原有预算和压缩收益检查尝试恢复。引用使用更正消息的新编号。recovered_updates 是 carried_facts 中恢复更正的子集。候选不会自动接纳新键、工具输出、忽略项或仅出现在排除项中的键。
+
+复查发现仅验证事件编号范围会把被截断或经整段脱敏的内容从原始历史重新带回。加测两种情况后改为核对脱敏后输入中的完整 JSON 事件行，同时检查当前用户原文。代价是一次本地比对和少量临时内存。自动压缩、会话恢复用例核对了恢复后的值和引用，只调用一次模拟摘要模型。该能力不覆盖自然语言改口、没有先前决定的新配置或已被摘要引用但语义错误的情况。测试模拟模型漏写，未测在线模型出错概率。
+
+~~~shell
+python -m pytest -q tests/test_context_settings.py tests/test_handoff_continuity.py
+~~~

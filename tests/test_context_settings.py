@@ -191,3 +191,104 @@ def test_only_literal_user_decisions_are_filtered():
     assert fact(2, VALUES[1]) not in data["decisions"]
     assert fact(5, "timeout=from-tool") in data["decisions"]
     assert data["excluded"] == [fact(2, VALUES[1])]
+
+
+@pytest.mark.parametrize(
+    "value", ["timeout=999 ms", "api.version=v3", "database=mysql", "batch_size=256"]
+)
+def test_missed_correction_survives_three_rounds(value):
+    engine = checkpoint()
+    old = next(v for v in VALUES if v.split("=")[0] == value.split("=")[0])
+    for i in range(3):
+        result = update(engine, value if not i else "continue")
+        prompt = engine.build("continue")[0]
+        assert fact(6, value) in engine.summary()["decisions"]
+        assert prompt.count(value) == 1 and old not in prompt
+        assert result["summary_size"] <= result["summary_limit"]
+        assert result.get("recovered_updates", 0) == int(i == 0)
+
+
+def test_latest_of_two_omitted_updates_keeps_actual_source():
+    engine = checkpoint()
+    update(engine, "timeout=550 ms", "timeout=999 ms")
+    assert fact(7, "timeout=999 ms") in engine.summary()["decisions"]
+    assert "550" not in engine.summary_text() and "347" not in engine.summary_text()
+
+
+@pytest.mark.parametrize(
+    "reason", ["unknown", "ignored", "redacted", "excluded", "ambiguous", "rewritten"]
+)
+def test_do_not_infer_unconfirmed_setting_updates(reason):
+    engine = checkpoint()
+    text = "timeout=999 ms"
+    prior = engine.state["summary"]
+    if reason == "unknown":
+        text = "new_key=999"
+    elif reason == "ignored":
+        engine.state["ignored"] = [text]
+    elif reason == "redacted":
+        engine.agent.redact_text = lambda s: s.replace("999", "[hidden]")
+    elif reason == "excluded":
+        prior["excluded"].append(prior["decisions"].pop(1))
+    elif reason == "ambiguous":
+        prior["excluded"].append(fact(2, VALUES[1]))
+    elif reason == "rewritten":
+        prior["decisions"][1]["text"] = "timeout=123"
+    update(engine, text)
+    assert "999" not in engine.summary_text()
+
+
+def test_update_outside_sent_range_is_not_saved_early():
+    engine = checkpoint()
+    engine.history.extend(
+        {"role": "tool", "name": "search", "content": "x" * 1200} for _ in range(4)
+    )
+    engine.history.append({"role": "user", "content": "timeout=999 ms"})
+    engine.agent.model_client = FakeModelClient(
+        [json.dumps({"goal": [fact(0, "configure")], "next": [fact(6, "test")]})]
+    )
+    result = engine.compact()
+    assert result["status"] == "ok" and result["sent_until"] <= len(engine.history) - 1
+    assert "999" not in engine.summary_text()
+    assert "999" in engine.build("continue")[0]
+
+
+def test_truncated_assignment_is_not_restored_from_raw_history():
+    engine = checkpoint()
+    engine.budget.limit = 6500
+    message = " " * 1500 + "timeout=999 ms" + " " * 1500
+    update(engine, message)
+    assert "999" not in engine.agent.model_client.prompts[0]
+    assert "999" not in engine.summary_text()
+
+
+def test_redaction_of_packed_event_is_respected():
+    engine = checkpoint()
+    engine.agent.redact_text = lambda s: (
+        s.replace("999", "[hidden]") if "Allowed refs:" in s else s
+    )
+    update(engine, "timeout=999 ms")
+    assert "999" not in engine.agent.model_client.prompts[0]
+    assert "999" not in engine.summary_text()
+
+
+def test_auto_compaction_keeps_correction_after_resume():
+    engine = checkpoint()
+    engine.history.append({"role": "user", "content": "timeout=999 ms"})
+    engine.history.extend(
+        {"role": "tool", "name": "search", "content": "x" * 1060} for _ in range(4)
+    )
+    engine.agent.model_client = FakeModelClient(
+        [json.dumps({"goal": [fact(0, "configure")], "next": [fact(7, "test")]})]
+    )
+    prompt, meta = engine.build("continue", auto=True)
+    assert meta["compaction"]["status"] == "ok"
+    assert meta["compaction"]["recovered_updates"] == 1
+    assert "347" not in prompt and prompt.count("timeout=999 ms") == 1
+    engine.agent.session = json.loads(
+        json.dumps(engine.agent.session_store.save.call_args.args[0])
+    )
+    restored = ContextEngine(engine.agent, 4096)
+    assert fact(6, "timeout=999 ms") in restored.summary()["decisions"]
+    assert "999" in restored.build("continue")[0]
+    assert len(engine.agent.model_client.prompts) == 1

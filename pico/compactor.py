@@ -147,6 +147,28 @@ def pack_events(engine, header, events, focus, allowed):
     return "\n".join([header, *lines]), cursor
 
 
+def sent_assignments(engine, events, cursor, prompt):
+    """Only trust complete user events that survived clipping and redaction."""
+    if not engine.adaptive_handoff or not engine.state.get("summary", {}).get(
+        "decisions"
+    ):
+        return {}
+    lines = set(prompt.split("\n"))
+    sent = {}
+    for index, line in events:
+        if index >= cursor:
+            break
+        event = engine.history[index]
+        if event["role"] != "user" or "=" not in event["content"]:
+            continue
+        if (
+            line.endswith("\n" + event["content"])
+            and json.dumps([index, line], ensure_ascii=False) in lines
+        ):
+            sent[index] = event["content"].strip()
+    return sent
+
+
 def handoff(engine, events, focus):
     budget = engine.budget
     previous = engine.summary()
@@ -181,6 +203,7 @@ def handoff(engine, events, focus):
     packed, cursor = pack_events(engine, header, events, selection, allowed)
     prompt = engine.agent.redact_text(packed)
     budget.check(prompt)
+    sent = sent_assignments(engine, events, cursor, prompt)
     client = engine.agent.model_client
     engine.attempt["sent_until"] = cursor
     try:
@@ -212,10 +235,10 @@ def handoff(engine, events, focus):
     engine.attempt["summary_size"] = size
     if size > limit:
         raise ValueError("summary too large")
-    return data, cursor
+    return data, cursor, sent
 
 
-def carry_user_fact(engine, summary, before, manual):
+def carry_user_fact(engine, summary, before, manual, sent):
     """Recover verbatim facts, newest first, without displacing the new summary."""
     previous = engine.state.get("summary", {})
     by_source = {}
@@ -230,17 +253,47 @@ def carry_user_fact(engine, summary, before, manual):
     keys = {engine.setting_key(f["text"]) for f in summary["decisions"]}
     keys.discard(None)
     ignored = set(engine.state.get("ignored", []))
+    # Only an unambiguous prior decision establishes a setting. A new
+    # assignment must cite its own transmitted event, never the old reference.
+    confirmed = set()
+    for ref, matches in by_source.items():
+        if len(matches) != 1 or not 0 <= ref < engine.attempt["before_cursor"]:
+            continue
+        section, fact = matches[0]
+        source = engine.history[ref]
+        if (
+            section == "decisions"
+            and source["role"] == "user"
+            and source["content"].strip() == fact["text"]
+            and fact["text"] not in ignored
+        ):
+            name = engine.setting_key(fact["text"])
+            if name is not None:
+                confirmed.add(name)
+
     budget = engine.budget
     for index, text, name in engine.recovery_sources(min(by_source)):
         if name in keys:
             continue
         if name is not None:
             keys.add(name)
-        matches = by_source.get(index, [])
-        if index in supplied or text in ignored or len(matches) != 1:
+        if index in supplied or text in ignored:
             continue
-        section, fact = matches[0]
-        if fact["text"] != text:
+        matches = by_source.get(index, [])
+        updated = (
+            engine.attempt["before_cursor"] <= index < engine.attempt["sent_until"]
+        )
+        if updated:
+            if (
+                name not in confirmed
+                or sent.get(index) != text
+                or engine.agent.redact_text(text) != text
+            ):
+                continue
+            section, fact = "decisions", {"text": text, "refs": [index]}
+        elif len(matches) == 1 and matches[0][1]["text"] == text:
+            section, fact = matches[0]
+        else:
             continue
         candidate = {**summary, section: [*summary[section], fact]}
         size = budget.count(
@@ -254,6 +307,10 @@ def carry_user_fact(engine, summary, before, manual):
             and budget.count(engine.minimum + "\n\n" + rendered) > budget.limit
         ):
             continue
+        if updated:
+            engine.attempt["recovered_updates"] = (
+                engine.attempt.get("recovered_updates", 0) + 1
+            )
         engine.attempt["carried_facts"] += 1
         engine.attempt["summary_size"] = size
         summary = candidate
@@ -281,14 +338,14 @@ def compact(engine, events, focus="", manual=False, *, pressure=None):
     engine.notify("Compacting context...")
     trace("compaction_started")
     try:
-        summary, cursor = handoff(engine, events, focus)
+        summary, cursor, sent = handoff(engine, events, focus)
         old = engine.summary_text()
         before = engine.budget.count(
             old + "\n".join(line for i, line in events if i < cursor)
         )
         if engine.adaptive_handoff:
             engine.attempt["carried_facts"] = 0
-            summary = carry_user_fact(engine, summary, before, manual)
+            summary = carry_user_fact(engine, summary, before, manual, sent)
         after = engine.budget.count(engine.summary_text(summary))
         if not manual:
             engine.budget.check(engine.minimum + "\n\n" + engine.summary_text(summary))
