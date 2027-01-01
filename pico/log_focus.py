@@ -112,6 +112,28 @@ def focused_excerpt(text, size, focus):
     if not terms:
         return fallback
     best, _ = diagnostic(text, terms, min(240, size // 5))
+    return include_line(text, size, fallback, best)
+
+
+def search_excerpt(text, size, focus):
+    """Keep one matching source line, including its original location."""
+    fallback = excerpt(text, size)
+    if len(text) <= size or not focus:
+        return fallback
+    terms = focus_terms(focus)
+    best, score = "", 0
+    for line in text.splitlines():
+        if len(line) > min(240, size // 5):
+            continue
+        match = re.match(r"^(?:[0-9]+:|.*?:[0-9]+:)(.*)$", line)
+        if match:
+            hits = len(terms.intersection(_TERM.findall(match[1].casefold())))
+            if hits > score:
+                best, score = line, hits
+    return include_line(text, size, fallback, best)
+
+
+def include_line(text, size, fallback, best):
     if not best or best in fallback:
         return fallback
     # Pay for the extra gap and diagnostic from the middle of the old head/tail.

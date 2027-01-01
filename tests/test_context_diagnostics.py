@@ -1,0 +1,28 @@
+"""Check original positions, task inheritance, and no-focus controls."""
+
+import pytest
+
+from scripts.context_diagnostics import OFFSETS, probe
+
+
+@pytest.mark.parametrize("name", ["search", "run_shell"])
+@pytest.mark.parametrize("mode", ["explicit", "inherit"])
+@pytest.mark.parametrize("offset", OFFSETS)
+def test_visible_in_handoff(name, mode, offset):
+    assert probe(name, mode, offset)[0]
+
+
+def test_search_does_not_guess_without_a_task():
+    assert not probe("search", "empty", 900)[0]
+
+
+def test_search_matches_content_not_paths_or_unrelated_text():
+    from pico.log_focus import search_excerpt
+    from pico.token_budget import excerpt
+
+    text = "a" * 800 + "\ncheckout.py:20:other()\ncheckout\n" + "z" * 1100
+    assert search_excerpt(text, 1200, "checkout") == excerpt(text, 1200)
+    for prefix in ("40:", r"C:\project\lib.py:40:"):
+        target = prefix + "checkout(total)"
+        body = text.replace("other()", "other()\n" + target)
+        assert target in search_excerpt(body, 1200, "checkout")

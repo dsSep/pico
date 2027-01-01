@@ -13,6 +13,7 @@ from .log_focus import (
     focused_excerpt,
     historical_diagnostics,
     recorded_shell_output,
+    search_excerpt,
 )
 from .token_budget import TokenBudget, excerpt
 
@@ -310,6 +311,8 @@ class ContextEngine:
             item = self.history[index]
             if item["role"] == "tool" and item.get("name") == "run_shell":
                 return focused_excerpt(line, size, focus)
+            if item["role"] == "tool" and item.get("name") == "search":
+                return search_excerpt(line, size, focus)
         return excerpt(line, size)
 
     def handoff_focus(self, focus, *, continuing=False):
