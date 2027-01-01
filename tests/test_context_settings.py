@@ -445,7 +445,7 @@ def test_task_value_survives_next_omission_without_duplicates(field, wording):
     "wording",
     [
         "reject timeout=999 ms",
-        "verify 1999 ms",
+        "verify 1999 ms?",
         "apply timeout=999 ms?",
         "verify retries=999 ms",
         "verify 999 ms later",
@@ -643,3 +643,34 @@ def test_action_word_can_also_be_a_setting_name():
         ]
     )
     assert engine.compact()["reason"] == "conflicting assignment"
+
+
+@pytest.mark.parametrize(
+    "wording", ["verify 999 s", "验证 999s", "verify 1999 ms", "apply 100ms"]
+)
+def test_bare_duration_conflict_does_not_reach_active_prompt(wording):
+    engine = checkpoint()
+    result = cite(engine, "next", wording)
+    assert (
+        result["status"] == "fallback" and result["reason"] == "conflicting assignment"
+    )
+    prompt, _ = engine.build("continue")
+    assert wording not in prompt and "timeout=999 ms" in prompt
+
+
+@pytest.mark.parametrize("wording", ["verify 999ms", "验证 999 ms", "check 999   ms"])
+def test_bare_duration_spacing_preserves_source(wording):
+    engine = checkpoint()
+    assert cite(engine, "next", wording)["status"] == "ok"
+    assert engine.build("continue")[0].count("999") == 1
+    update(engine, "continue")
+    assert fact(6, "timeout=999 ms") in engine.summary()["decisions"]
+
+
+@pytest.mark.parametrize(
+    "wording", ["verify 999 MB", "999 s", "verify 999 s under load", "avoid 999 s"]
+)
+def test_unrelated_units_and_prose_do_not_trigger_duration_conflict(wording):
+    engine = checkpoint()
+    assert cite(engine, "next", wording)["status"] == "ok"
+    assert "setting_links" not in engine.state

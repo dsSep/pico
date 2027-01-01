@@ -178,13 +178,35 @@ _TASK_PREFIX = re.compile(
 )
 
 
-def assignment_value(text):
-    # Called only after setting_key has checked the assignment grammar.
-    return "".join(text.partition("=")[2].split())
+_DURATION = re.compile(r"([0-9]+)[ \t]*(ms|s)")
+
+
+def setting_match(engine, text, wording):
+    """True for agreement, False for a literal conflict, None if not comparable."""
+    key = engine.setting_key(text)
+    if key is None:
+        return None
+    wording = wording.strip()
+    body = _TASK_PREFIX.sub("", wording, count=1)
+    value = text.partition("=")[2].strip()
+    if "=" in body:
+        if engine.setting_key(body) != key:
+            return None
+        return "".join(body.partition("=")[2].split()) == "".join(value.split())
+    if body == wording:
+        return None
+    if body == value:
+        return True
+    # A bare duration is comparable only when the user also gave a duration.
+    original = _DURATION.fullmatch(value)
+    stated = _DURATION.fullmatch(body)
+    if original and stated:
+        return original.groups() == stated.groups()
+    return None
 
 
 def validate_decision_values(engine, data, previous, sent):
-    """Check only literal same-key assignments backed by one user event."""
+    """Compare literal assignments and task durations backed by one user event."""
     prior = {
         (f["refs"][0], f["text"])
         for f in previous.get("decisions", [])
@@ -208,11 +230,7 @@ def validate_decision_values(engine, data, previous, sent):
         original = source["content"].strip()
         if sent.get(ref) != original and (ref, original) not in prior:
             continue
-        key = engine.setting_key(original)
-        body = _TASK_PREFIX.sub("", item["text"].strip(), count=1)
-        if key is None or engine.setting_key(body) != key:
-            continue
-        if assignment_value(original) != assignment_value(body):
+        if setting_match(engine, original, item["text"]) is False:
             raise ValueError("conflicting assignment")
 
 
@@ -302,14 +320,7 @@ def covers_setting(engine, mentions, text):
     field, item = mentions[0]
     if field not in {"goal", "next", "completed"} or len(item["refs"]) != 1:
         return False
-    wording = item["text"].strip()
-    body = _TASK_PREFIX.sub("", wording, count=1)
-    key, _, value = text.partition("=")
-    if "=" in body:
-        return engine.setting_key(body) == key.strip() and assignment_value(
-            body
-        ) == assignment_value(text)
-    return body != wording and body == value.strip()
+    return setting_match(engine, text, item["text"]) is True
 
 
 def linked_settings(engine, previous):
