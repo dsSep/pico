@@ -71,6 +71,7 @@ class _HistoryIndex:
     """Positions are valid only for the current pass over user messages."""
 
     settings: dict[str, int]
+    continuing: bool
     instruction: int | None = None
 
 
@@ -124,25 +125,26 @@ class ContextEngine:
         rules = list(self.state["pins"])
         excluded = ()
         active = {}
+        continuations = set()
         for index, event in enumerate(self.history):
             if event["role"] != "user":
                 continue
             text = event["content"]
-            cached = self._rule_cache.get(text)
-            if cached is None:
-                cached = (
-                    parse_constraints(text),
-                    CONTINUATION.fullmatch(text.strip()) is not None,
-                    self.setting_key(text) if "=" in text else None,
-                )
-                self._rule_cache[text] = cached
-            active[text] = cached
-            parsed, continuation, key = cached
             if lookup is not None:
-                if not continuation:
-                    lookup.instruction = index
-                if key is not None and key in lookup.settings:
-                    lookup.settings[key] = index
+                if lookup.continuing:
+                    if text not in active and CONTINUATION.fullmatch(text.strip()):
+                        continuations.add(text)
+                    if text not in continuations:
+                        lookup.instruction = index
+                if lookup.settings and "=" in text:
+                    key = self.setting_key(text)
+                    if key in lookup.settings:
+                        lookup.settings[key] = index
+            parsed = self._rule_cache.get(text)
+            if parsed is None:
+                parsed = parse_constraints(text)
+                self._rule_cache[text] = parsed
+            active[text] = parsed
             if index == exclude:
                 excluded = parsed
             else:
@@ -515,14 +517,18 @@ class ContextEngine:
                 key = self.setting_key(fact["text"])
                 if key is not None:
                     settings[key] = -1
-        lookup = _HistoryIndex(settings)
+        continuing = (
+            self.adaptive_handoff
+            and CONTINUATION.fullmatch(request.strip()) is not None
+        )
+        lookup = _HistoryIndex(settings, continuing)
         rules, constraint_count = self.rule_views(current, lookup=lookup)
         fixed, workspace = self.baseline(current, rules)
         end = "Current user request:\n" + request + suffix
         # Inherit only the search terms for a standalone continuation. Keep the
         # actual user message, rules and memory query unchanged.
         selection = request
-        if self.adaptive_handoff and CONTINUATION.fullmatch(request.strip()):
+        if continuing:
             index = lookup.instruction
             if index is not None and (
                 index >= self.state["cursor"] or self.state.get("summary")

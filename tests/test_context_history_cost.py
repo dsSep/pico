@@ -86,3 +86,17 @@ def test_index_matches_reverse_search_including_checkpoint_boundary(mode, reques
     with patch.object(engine, "events", wraps=engine.events) as events:
         engine.build("continue")
         events.assert_called_once_with("specific detail")
+
+
+def test_repeated_instructions_and_mixed_continuations_after_edit():
+    engine = fixture(8, "stable")
+    engine.history.extend(
+        {"role": "user", "content": text}
+        for text in ("alpha", "beta", "alpha", "continue", "go on", "continue")
+    )
+    for expected in ("alpha", "beta"):
+        with patch.object(engine, "events", wraps=engine.events) as events:
+            engine.build("inspect")
+            engine.build("continue")
+            assert events.call_args.args == (expected,)
+        engine.history[-4]["content"] = "proceed"

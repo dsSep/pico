@@ -50,7 +50,37 @@ def measure(engine, request):
     return round(median(times), 3)
 
 
+def cold_build():
+    """Trace Python allocations only after constructing the history."""
+    import gc
+    import tracemalloc
+
+    def case():
+        engine = fixture(10000, "stable")
+        for i in range(4, 10004, 4):
+            engine.history[i]["content"] = f"check policy {i}"
+        return engine
+
+    times = []
+    for _ in range(9):
+        engine = case()
+        start = perf_counter()
+        engine.build("inspect")
+        times.append((perf_counter() - start) * 1000)
+    engine = case()
+    gc.collect()
+    tracemalloc.start()
+    try:
+        engine.build("inspect")
+        gc.collect()
+        retained, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    print("cold_ms retained_bytes peak_bytes", round(median(times), 3), retained, peak)
+
+
 def main():
+    cold_build()
     print("events mode inspect_ms continue_ms")
     for size in (1000, 10000, 50000):
         for mode in ("empty", "stable", "changed"):
