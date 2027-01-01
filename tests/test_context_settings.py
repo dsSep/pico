@@ -408,3 +408,108 @@ def test_multiple_sources_do_not_imply_a_single_literal():
         extra={"decisions": [{"text": "timeout=1000 ms", "refs": [0, 6]}]},
     )
     assert result["status"] == "ok"
+
+
+def resume_saved(engine):
+    engine.agent.session = json.loads(
+        json.dumps(engine.agent.session_store.save.call_args.args[0])
+    )
+    return ContextEngine(engine.agent, 4096)
+
+
+@pytest.mark.parametrize("field", ["goal", "next", "completed"])
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "apply timeout=999 ms",
+        "verify 999 ms",
+        "timeout = 999 ms",
+        "验证 timeout=999 ms",
+    ],
+)
+def test_task_value_survives_next_omission_without_duplicates(field, wording):
+    engine = checkpoint()
+    result = cite(engine, field, wording)
+    assert result["status"] == "ok"
+    assert engine.build("continue")[0].count("999 ms") == 1
+    assert fact(6, "timeout=999 ms") not in engine.summary()["decisions"]
+    engine = resume_saved(engine)
+    for _ in range(3):
+        update(engine, "continue")
+        assert fact(6, "timeout=999 ms") in engine.summary()["decisions"]
+        assert engine.build("continue")[0].count("999 ms") == 1
+        assert "347" not in engine.summary_text()
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "reject timeout=999 ms",
+        "verify 1999 ms",
+        "apply timeout=999 ms?",
+        "verify retries=999 ms",
+        "verify 999 ms later",
+    ],
+)
+def test_uncertain_task_does_not_create_a_decision(wording):
+    engine = checkpoint()
+    cite(engine, "next", wording)
+    update(engine, "continue")
+    assert "999" not in engine.summary_text()
+
+
+@pytest.mark.parametrize(
+    "change", ["role", "edit", "ignore", "cancel", "rejected", "multiple"]
+)
+def test_task_link_is_revocable(change):
+    engine = checkpoint()
+    extra = {}
+    if change == "rejected":
+        extra["excluded"] = [fact(6, "reject")]
+    if change == "multiple":
+        extra["next"] = [{"text": "verify 999 ms", "refs": [0, 6]}]
+    cite(engine, "next", "verify 999 ms", extra=extra)
+    if change == "edit":
+        engine.history[6]["content"] = "port=999 ms"
+    if change == "role":
+        engine.history[6]["role"] = "tool"
+    if change == "ignore":
+        engine.state["ignored"] = ["timeout=999 ms"]
+    update(engine, "reset all settings" if change == "cancel" else "continue")
+    assert "999" not in engine.summary_text()
+
+
+def test_link_moves_again_and_commits_atomically():
+    engine = checkpoint()
+    cite(engine, "next", "verify 999 ms")
+    assert engine.state["setting_links"] == [[6, "timeout"]]
+    engine.history.append({"role": "tool", "name": "search", "content": "ok" * 600})
+    engine.agent.model_client = FakeModelClient(
+        [
+            json.dumps(
+                {
+                    "goal": [fact(0, "configure"), fact(6, "timeout=999 ms")],
+                    "next": [fact(8, "check")],
+                }
+            )
+        ]
+    )
+    assert engine.compact()["status"] == "ok"
+    assert engine.state["setting_links"] == [[6, "timeout"]]
+    saved = json.dumps(engine.state)
+    engine.agent.session_store.save.side_effect = OSError("disk full")
+    with pytest.raises(OSError):
+        update(engine, "continue")
+    assert json.dumps(engine.state) == saved
+    engine.agent.session_store.save.side_effect = None
+    save(engine)
+    assert "setting_links" not in engine.state
+    assert fact(6, "timeout=999 ms") in engine.summary()["decisions"]
+
+
+def test_link_cannot_bypass_new_redaction():
+    engine = checkpoint()
+    cite(engine, "next", "verify 999 ms")
+    engine.agent.redact_text = lambda s: s.replace("999", "[hidden]")
+    update(engine, "continue")
+    assert "999" not in engine.summary_text()
