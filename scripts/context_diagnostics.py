@@ -6,7 +6,7 @@ from pico import FakeModelClient
 from pico.context_engine import ContextEngine
 
 
-def probe(name, mode, offset, *, stale=False, ambiguous=False, code=1, adaptive=True):
+def probe(name, mode, offset, *, stale=False, ambiguous=False, code=1, length=2100):
     snapshot = {}
     history = []
     if mode != "empty":
@@ -25,7 +25,7 @@ def probe(name, mode, offset, *, stale=False, ambiguous=False, code=1, adaptive=
         model_client=FakeModelClient(["{}"]),
         capture_workspace_snapshot=lambda: snapshot,
     )
-    engine = ContextEngine(agent, 4096, adaptive_handoff=adaptive)
+    engine = ContextEngine(agent, 4096)
     if name == "search":
         args = {"pattern": "total"}
         prefix = ""
@@ -43,7 +43,7 @@ def probe(name, mode, offset, *, stale=False, ambiguous=False, code=1, adaptive=
         + filler * (offset // len(filler))
         + needle
         + " # PRIVATE\n"
-        + filler * ((2100 - offset) // len(filler))
+        + filler * ((length - offset) // len(filler))
         + "END_OF_LOG"
     )
     event = {

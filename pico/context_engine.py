@@ -9,6 +9,7 @@ from .context_settings import linked_settings, setting_key
 from .context_stats import ContextStats
 from .log_focus import (
     can_shorten,
+    failed_excerpt,
     focus_terms,
     focused_excerpt,
     historical_diagnostics,
@@ -175,10 +176,10 @@ class ContextEngine:
             content = item["content"]
             # Only reselect from a verified, redacted shell capture. Never replay
             # a command or replace a subsequently edited history entry.
-            if focus and self.adaptive_handoff and recorded_shell_output(item):
+            if self.adaptive_handoff and recorded_shell_output(item):
                 body = item.get("evidence", {}).get("body", "")
                 if len(body) > 3800 and excerpt(body, 3800) == content:
-                    content = focused_excerpt(body, 3800, focus)
+                    content = self.tool_excerpt(index, body, 3800, focus)
             label = item.get("name", item["role"])
             args = json.dumps(item.get("args", {}), ensure_ascii=False)
             status = item.get("tool_status") or ""
@@ -310,6 +311,8 @@ class ContextEngine:
         if self.adaptive_handoff and 0 <= index < len(self.history):
             item = self.history[index]
             if item["role"] == "tool" and item.get("name") == "run_shell":
+                if not focus.strip() or CONTINUATION.fullmatch(focus.strip()):
+                    return failed_excerpt(item, line, size)
                 return focused_excerpt(line, size, focus)
             if item["role"] == "tool" and item.get("name") == "search":
                 return search_excerpt(line, size, focus)

@@ -104,6 +104,31 @@ def historical_diagnostics(events, history, focus, visible):
     return sorted(ranked.values(), key=lambda row: len(row[2]), reverse=True)[:4]
 
 
+def failed_excerpt(item, text, size):
+    """Without task terms, retain only an unambiguous captured failure."""
+    fallback = excerpt(text, size)
+    evidence = item.get("evidence", {})
+    body = evidence.get("body", "")
+    if (
+        len(text) <= size
+        or not evidence.get("digest")
+        or evidence.get("truncated")
+        or not re.match(r"exit_code: -?[1-9]\d*\n", body)
+        or not recorded_shell_output(item)
+        or excerpt(body, 3800) != item["content"]
+    ):
+        return fallback
+    best = ""
+    for line in body.splitlines():
+        if _FAILURE.search(line):
+            if best or len(line) > min(240, size // 5):
+                return fallback
+            best = line
+    if best not in text:
+        return fallback
+    return include_line(text, size, fallback, best)
+
+
 def focused_excerpt(text, size, focus):
     fallback = excerpt(text, size)
     if len(text) <= size or not focus:

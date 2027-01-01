@@ -26,3 +26,17 @@ def test_search_matches_content_not_paths_or_unrelated_text():
         target = prefix + "checkout(total)"
         body = text.replace("other()", "other()\n" + target)
         assert target in search_excerpt(body, 1200, "checkout")
+
+
+@pytest.mark.parametrize("offset", OFFSETS)
+def test_single_failure_without_a_task(offset):
+    assert probe("run_shell", "empty", offset)[0]
+
+
+def test_single_failure_survives_both_clipping_stages():
+    assert probe("run_shell", "empty", 4000, length=8000)[0]
+
+
+@pytest.mark.parametrize("options", [{"code": 0}, {"ambiguous": True}, {"stale": True}])
+def test_no_guessing_on_success_ambiguity_or_stale_capture(options):
+    assert not probe("run_shell", "empty", 900, **options)[0]
