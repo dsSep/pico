@@ -56,7 +56,7 @@ def test_cross_file_reference_keeps_helper(tmp_path, consumer):
 
 def test_guard_budget_falls_back_to_file(tmp_path, monkeypatch):
     agent = SimpleNamespace(root=tmp_path)
-    monkeypatch.setattr(search_freshness, "_MAX_SOURCE_BYTES", 5)
+    monkeypatch.setattr(search_freshness, "_MAX_INDEX_BYTES", 5)
     assert capture(agent, BASE) != capture(agent, UNRELATED["edit"])
 
 

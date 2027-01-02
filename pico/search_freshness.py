@@ -149,25 +149,27 @@ def function_source(data, word, omitted):
 
 
 # Keep the cross-file guard bounded and local to one verification pass.
-_MAX_SOURCE_BYTES = 2 * 1024 * 1024
+_MAX_INDEX_BYTES = 2 * 1024 * 1024
 _MAX_CANDIDATES = 64
 
 
 class _HelperGuard:
     """Tentative edits are discarded together if the batch exceeds either bound."""
 
-    def __init__(self):
-        self.remaining = _MAX_SOURCE_BYTES
+    def __init__(self, root):
+        self.root = root
+        self.remaining = _MAX_INDEX_BYTES
         self.names_left = _MAX_CANDIDATES
-        self.contents = {}
+        self.files = {}
         self.candidates = []
 
     def track(self, path, data):
-        self.remaining -= len(data)
-        if self.remaining < 0 or len(self.contents) >= 4096:
+        # Retain paths and content digests only. Raw source size no longer
+        # decides whether a workspace can use the function-level guard.
+        self.remaining -= len(os.fsencode(path)) + 32
+        if self.remaining < 0 or len(self.files) >= 4096:
             return False
-        if data:
-            self.contents[path] = data
+        self.files[path] = hashlib.sha256(data).digest()
         return True
 
     def offer(self, symbol, path, relative, significant, word):
@@ -185,14 +187,31 @@ class _HelperGuard:
     def apply(self, snapshots):
         # A caller may use a helper never referenced by its defining module.
         # Even a textual mention elsewhere vetoes omission.
-        for symbol, path, relative, omitted, digest in self.candidates:
-            if not any(
-                name in body
-                for other, body in self.contents.items()
-                if other != path
-                for name in omitted
-            ):
-                snapshots[symbol][relative] = digest
+        if not self.candidates:
+            return True
+        pending = self.candidates
+        # Enumerate trusted paths again. A changed file invalidates the entire
+        # observation rather than combining two different workspace states.
+        try:
+            for other in sources(self.root):
+                expected = self.files.pop(other, None)
+                if expected is None:
+                    return False
+                body = other.read_bytes()
+                if hashlib.sha256(body).digest() != expected:
+                    return False
+                pending = [
+                    row
+                    for row in pending
+                    if row[1] == other or not any(name in body for name in row[3])
+                ]
+        except OSError:
+            return False
+        if self.files:
+            return False
+        for symbol, _, relative, _, digest in pending:
+            snapshots[symbol][relative] = digest
+        return True
 
 
 def fingerprint(agent, rows=None, *, symbol=None):
@@ -221,7 +240,7 @@ def fingerprints(agent, symbols, rows=None):
     }
     snapshots = {symbol: {} for symbol in missing}
     guard = (
-        _HelperGuard()
+        _HelperGuard(root)
         if any(key and key.startswith("function:") for key in missing)
         else None
     )
@@ -277,8 +296,8 @@ def fingerprints(agent, symbols, rows=None):
         return missing
     if rows:
         return missing
-    if guard:
-        guard.apply(snapshots)
+    if guard and not guard.apply(snapshots):
+        return missing
     return {
         symbol: hashlib.sha256(
             json.dumps(snapshot, sort_keys=True).encode()
