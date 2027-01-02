@@ -242,7 +242,7 @@ def handoff(engine, events, focus):
     engine.attempt["summary_size"] = size
     if size > limit:
         raise ValueError("summary too large")
-    return data, cursor, sent, search_recovery.plan(engine, data, prompt, cursor)
+    return data, cursor, sent, search_recovery.plan(engine, data, prompt, cursor, focus)
 
 
 def compact(engine, events, focus="", manual=False, *, pressure=None):

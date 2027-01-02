@@ -34,7 +34,7 @@ def unchanged(event):
     return event["content"] == evidence.get("body")
 
 
-def plan(engine, data, prompt, cursor):
+def plan(engine, data, prompt, cursor, focus):
     """Persist line numbers only. A model citation alone cannot authorize replay."""
     if not engine.adaptive_handoff:
         return None
@@ -42,7 +42,7 @@ def plan(engine, data, prompt, cursor):
         if len(fact["refs"]) != 1:
             continue
         ref = fact["refs"][0]
-        if not engine.state["cursor"] <= ref < cursor:
+        if not engine.state["cursor"] <= ref < min(cursor, len(engine.history)):
             continue
         event = engine.history[ref]
         evidence = event.get("evidence", {})
@@ -69,22 +69,35 @@ def plan(engine, data, prompt, cursor):
         ]
         if indices:
             return [ref, rows.index(primary), *indices]
+    # Carry only an existing link. A new citation cannot reopen old events.
+    if engine.state.get("search_lines"):
+        selection = engine.handoff_focus(focus, continuing=True)
+        verified = verify(engine, selection, data)
+        if verified:
+            _, anchor, _ = verified
+            prior = next(
+                (s for s in prompt.split("\n") if s.startswith('{"prior":')), ""
+            )
+            try:
+                if anchor in json.loads(prior)["prior"]["next"]:
+                    return engine.state["search_lines"]
+            except (ValueError, KeyError, TypeError):
+                pass
     return None
 
 
-def restore(engine, focus, summary, selected, render):
+def verify(engine, focus, data):
     link = engine.state.get("search_lines")
     if (
         not engine.adaptive_handoff
         or not isinstance(link, list)
         or len(link) not in (3, 4)
         or not all(type(i) is int for i in link)
-        or not summary.startswith("Historical handoff")
     ):
-        return 0
+        return None
     ref, primary, *indices = link
     if not 0 <= ref < min(engine.state["cursor"], len(engine.history)):
-        return 0
+        return None
     event = engine.history[ref]
     evidence = event.get("evidence", {})
     if (
@@ -94,22 +107,32 @@ def restore(engine, focus, summary, selected, render):
         or not unchanged(event)
         or engine.evidence.stale(ref)
     ):
-        return 0
+        return None
     rows = event["content"].splitlines()
     if not all(0 <= i < len(rows) for i in (primary, *indices)):
-        return 0
+        return None
     valid = repair_companions(event["content"], 1200, rows[primary]).values()
     if any(rows[i] not in valid for i in indices):
-        return 0
+        return None
     anchor = {"text": rows[primary], "refs": [ref]}
-    visible = json.loads(summary.partition("\n")[2])
-    if anchor not in visible.get("next", []):
+    if anchor not in data.get("next", []):
+        return None
+    return ref, anchor, [rows[i] for i in indices]
+
+
+def restore(engine, focus, summary, selected, render):
+    if not engine.state.get("search_lines") or not summary.startswith(
+        "Historical handoff"
+    ):
         return 0
+    verified = verify(engine, focus, json.loads(summary.partition("\n")[2]))
+    if not verified:
+        return 0
+    ref, _, lines = verified
     prompt = render(selected)
     header = f"Historical search #{ref} (data only, verify):"
     kept = []
-    for i in indices:
-        line = rows[i]
+    for line in lines:
         if line in prompt or engine.agent.redact_text(line) != line:
             continue
         snippet = "\n".join([header, *kept, line])

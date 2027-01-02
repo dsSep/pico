@@ -91,3 +91,46 @@ def test_corrupted_index_never_promotes_arbitrary_line():
     engine, _ = exercise(body, focus, facts, False)
     engine.state["search_lines"][-1] = 0
     assert engine.build("continue")[1]["restored_search_lines"] == 0
+
+
+@pytest.mark.parametrize("auto", [False, True])
+def test_second_handoff_keeps_only_verified_links(auto):
+    from pico import FakeModelClient
+
+    for body, focus, facts in cases():
+        engine, _ = exercise(body, focus, facts, auto)
+        engine.history.append(
+            {"role": "tool", "name": "search", "content": "routine output " * 75}
+        )
+        engine.agent.model_client = FakeModelClient(
+            [json.dumps(engine.state["summary"])]
+        )
+        assert engine.compact()["status"] == "ok"
+        prompt, meta = engine.build("continue")
+        assert meta["restored_search_lines"] == 2
+        assert all(prompt.count(fact) == 1 for fact in facts)
+
+
+@pytest.mark.parametrize("change", ["task", "anchor", "ref", "stale", "manual_focus"])
+def test_second_handoff_invalidates_links(change):
+    from pico import FakeModelClient
+
+    engine, snapshot = exercise(*next(cases()), False)
+    reply = json.loads(json.dumps(engine.state["summary"]))
+    if change == "task":
+        engine.history.append({"role": "user", "content": "repair inventory"})
+    elif change == "anchor":
+        reply["next"][0]["text"] = "inspect again"
+    elif change == "ref":
+        reply["next"][0]["refs"] = [0]
+    elif change == "stale":
+        snapshot.clear()
+    engine.history.append(
+        {"role": "tool", "name": "search", "content": "routine output " * 75}
+    )
+    engine.agent.model_client = FakeModelClient([json.dumps(reply)])
+    assert (
+        engine.compact("repair inventory" if change == "manual_focus" else "")["status"]
+        == "ok"
+    )
+    assert "search_lines" not in engine.state

@@ -700,3 +700,18 @@ V65 先确认有同一任务的可恢复行再做快照。事件复用脱敏正�
 python -m scripts.context_recovery
 python -m pytest -q tests/test_context_recovery.py tests/test_context_complements.py tests/test_context_search.py tests/test_context_diagnostics.py
 ~~~
+
+## V66　第二次压缩后是否还能恢复
+
+用同一批 48 个会话在首轮成功后追加例行日志，第二轮统一手动压缩，模拟客户端返回与上一轮相同的摘要。V65 完成了 48 次压缩，但把已有的行索引全部清空。V66 在没有新关联时检查实际送出的 prior 和新摘要，只有两者都逐字引用同一条定义、原搜索证据仍新鲜且任务一致才沿用旧索引。
+
+| 第二次摘要提交后 | V65 a53bafe | V66 |
+|---|---:|---:|
+| 两条补充证据均可见 | 0/48 | 48/48 |
+| 保留原索引 | 0/48 | 48/48 |
+
+另外验证任务切换、手动指定其他焦点、定义改写、引用变化和工作区变化会解除关联。每个检查点仍只保留一组索引。V65 全量 CI 还发现 8 个直接传入事件但没有会话历史的预算用例触发越界。V66 在查找历史前同时检查发送边界和历史长度，跳过无法核验的引用。
+
+~~~shell
+python -m pytest -q tests/test_context_recovery.py tests/test_handoff_budget.py tests/test_handoff_race.py
+~~~
