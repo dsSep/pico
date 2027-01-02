@@ -3,6 +3,7 @@
 import json
 import time
 
+from . import search_recovery
 from .context_settings import (
     carry_user_fact,
     remember_no_gain,
@@ -241,7 +242,7 @@ def handoff(engine, events, focus):
     engine.attempt["summary_size"] = size
     if size > limit:
         raise ValueError("summary too large")
-    return data, cursor, sent
+    return data, cursor, sent, search_recovery.plan(engine, data, prompt, cursor)
 
 
 def compact(engine, events, focus="", manual=False, *, pressure=None):
@@ -266,7 +267,7 @@ def compact(engine, events, focus="", manual=False, *, pressure=None):
     trace("compaction_started")
     deferred = {}
     try:
-        summary, cursor, sent = handoff(engine, events, focus)
+        summary, cursor, sent, search_lines = handoff(engine, events, focus)
         old = engine.summary_text()
         before = engine.budget.count(
             old + "\n".join(line for i, line in events if i < cursor)
@@ -313,6 +314,10 @@ def compact(engine, events, focus="", manual=False, *, pressure=None):
             "summary": summary,
             "count": state.get("count", 0) + 1,
         }
+        if search_lines:
+            updated["search_lines"] = search_lines
+        else:
+            updated.pop("search_lines", None)
         if links:
             updated["setting_links"] = links
         else:

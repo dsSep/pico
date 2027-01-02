@@ -2,8 +2,9 @@
 
 import hashlib
 import json
+import re
 
-from .log_focus import search_excerpt
+from .log_focus import search_excerpt, search_intent
 from .token_budget import excerpt
 
 
@@ -37,10 +38,29 @@ class Evidence:
                 "truncated": len(text) > 32768,
             }
             self.pending = (name, dict(args), evidence)
-        # Search has no saved full body. Select before the first irreversible
-        # cut, with the same scan bound used for shell evidence.
-        if name == "search" and len(text) > 3800 and self.engine.adaptive_handoff:
-            return search_excerpt(text, 3800, self.engine.handoff_focus(""))
+        if name == "search" and self.engine.adaptive_handoff:
+            focus = self.engine.handoff_focus("")
+            clipped = search_excerpt(text, 3800, focus)
+            if (
+                search_intent(focus) == "definition"
+                and re.search(
+                    r"\b(?:repair|fix)\b|\u4fee\u590d", focus[:1200], re.IGNORECASE
+                )
+                and re.search(r"\.py:\d+:\s*(?:async\s+)?def\s+", clipped)
+                and hasattr(self.agent, "capture_workspace_snapshot")
+            ):
+                self.pending = (
+                    name,
+                    dict(args),
+                    {
+                        "path": None,
+                        "digest": signature(self.agent, None),
+                        "body": clipped,
+                        "truncated": clipped != text,
+                        "search_task": hashlib.sha256(focus.encode()).hexdigest(),
+                    },
+                )
+            return clipped
         return excerpt(text, 3800)
 
     def attach(self, event):
@@ -50,7 +70,12 @@ class Evidence:
             if (
                 event.get("name") == name
                 and event.get("args") == args
-                and event.get("content") == excerpt(evidence["body"], 3800)
+                and event.get("content")
+                == (
+                    evidence["body"]
+                    if name == "search"
+                    else excerpt(evidence["body"], 3800)
+                )
             ):
                 event["evidence"] = evidence
         if event.get("name") == "recover_context":

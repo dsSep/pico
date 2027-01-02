@@ -231,12 +231,17 @@ _SEARCH_ROW = re.compile(r"^(?:[0-9]+:|(.+?):[0-9]+:)(.*)$")
 def repair_excerpt(sample, text, size, fallback, primary):
     """Add at most one direct call and one assertion for the selected Python function."""
     single = include_line(text, size, fallback, primary)
+    extras = repair_companions(sample, size, primary)
+    return include_companions(text, size, fallback, primary, single, extras)
+
+
+def repair_companions(sample, size, primary):
     row = _SEARCH_ROW.match(primary)
     if not row or not (row[1] or "").endswith(".py"):
-        return single
+        return {}
     definition = re.match(r"\s*(?:async\s+)?def\s+(\w+)\s*\(", row[2])
     if not definition:
-        return single
+        return {}
     symbol = re.escape(definition[1])
     call = re.compile(r"(?<![\w.])" + symbol + r"\s*\(")
     competing = re.compile(r"\s*(?:async\s+)?def\s+" + symbol + r"\s*\(")
@@ -250,7 +255,7 @@ def repair_excerpt(sample, text, size, fallback, primary):
         if not candidate or not (candidate[1] or "").endswith(".py"):
             continue
         if competing.match(candidate[2]):
-            return single
+            return {}
         if (
             len(extras) == 2
             or len(line) > min(240, size // 5)
@@ -262,6 +267,10 @@ def repair_excerpt(sample, text, size, fallback, primary):
             continue
         role = "assert" if re.match(r"assert\b", code) else "call"
         extras.setdefault(role, line)
+    return extras
+
+
+def include_companions(text, size, fallback, primary, single, extras):
     protected = [fact for fact in extras.values() if fact in single]
     selected = [primary]
     result = single

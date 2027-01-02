@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import asdict, dataclass
 
+from . import search_recovery
 from .context_evidence import Evidence
 from .context_settings import linked_settings, setting_key
 from .context_stats import ContextStats
@@ -679,6 +680,7 @@ class ContextEngine:
         recovered, shortened = self.fill_diagnostics(
             events, retained, selected, selection, render
         )
+        restored = search_recovery.restore(self, selection, summary, selected, render)
         prompt = render(selected)
         checked_cost = budget.check(prompt)
         self.last = {
@@ -705,6 +707,7 @@ class ContextEngine:
             "prompt_over_budget": False,
             "budget_reductions": [],
             "dropped_events": len(events) - retained - len(recovered),
+            "restored_search_lines": restored,
             "diagnostic_events": recovered,
             "shortened_events": shortened,
             "clipped_to_fit": clipped + len(shortened),
