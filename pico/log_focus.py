@@ -146,18 +146,18 @@ def search_intent(focus):
     roles = [
         role
         for role, pattern in (
-            ("comment", r"\bcomments?\b|\u6ce8\u91ca"),
-            ("call", r"\b(?:calls?|callers?|call sites?)\b|\u8c03\u7528"),
+            ("comment", r"\bcomments?\b|注释"),
+            ("call", r"\b(?:calls?|callers?|call sites?)\b|调用"),
             (
                 "definition",
-                r"\b(?:definition|implementation)\b|\u5b9a\u4e49|\u5b9e\u73b0",
+                r"\b(?:definition|implementation)\b|定义|实现",
             ),
         )
         if re.search(pattern, text)
     ]
     if roles:
         return roles[0] if len(roles) == 1 else None
-    return "definition" if re.search(r"\b(?:fix|repair)\b|\u4fee\u590d", text) else None
+    return "definition" if re.search(r"\b(?:fix|repair)\b|修复", text) else None
 
 
 def matches_intent(source, terms, intent):
@@ -180,6 +180,37 @@ def matches_intent(source, terms, intent):
     return False
 
 
+def short_symbol(focus, intent):
+    """Only promote a short name in an explicit symbol position."""
+    if intent not in ("definition", "call"):
+        return None
+    text = focus[:1200].casefold()
+    match = re.search(
+        r"(?:\b(?:fix|repair|call|definition of|calls to)\s+|(?:修复|调用|定义)\s*)"
+        r"`?([a-z_]\w{1,2})\b(?!\.)"
+        r"|\b([a-z_]\w{1,2})\b`?\s*(?:calls?\b|callers?\b|definition\b|调用|定义)",
+        text,
+    )
+    if not match:
+        return None
+    name = match[1] or match[2]
+    if name in {
+        "the",
+        "all",
+        "any",
+        "for",
+        "to",
+        "in",
+        "of",
+        "bug",
+        "and",
+        "my",
+        "our",
+    }:
+        return None
+    return name
+
+
 def search_excerpt(text, size, focus):
     """Keep one matching source line, including its original location."""
     fallback = excerpt(text, size)
@@ -187,6 +218,7 @@ def search_excerpt(text, size, focus):
         return fallback
     terms = focus_terms(focus)
     intent = search_intent(focus)
+    short = short_symbol(focus, intent)
     best, score = "", (0, False)
     # Bound first-capture work without treating a cut line as a source match.
     sample = text if len(text) <= 32768 else text[:32768].rpartition("\n")[0]
@@ -196,9 +228,12 @@ def search_excerpt(text, size, focus):
         match = re.match(r"^(?:[0-9]+:|.*?:[0-9]+:)(.*)$", line)
         if match:
             hits = len(terms.intersection(_TERM.findall(match[1].casefold())))
-            if not hits:
+            if short and matches_intent(match[1], {short}, intent):
+                rank = (hits + 1, True)
+            elif not hits:
                 continue
-            rank = (hits, matches_intent(match[1], terms, intent))
+            else:
+                rank = (hits, matches_intent(match[1], terms, intent))
             if rank > score:
                 best, score = line, rank
     return include_line(text, size, fallback, best)

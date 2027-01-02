@@ -4,6 +4,7 @@ import pytest
 
 from pico.log_focus import search_excerpt
 from scripts.context_search import CALL, COMMENT, DEFINITION, EXAMPLE
+from scripts.context_symbols import cases, visible
 
 
 def choose(focus, first, second):
@@ -48,3 +49,19 @@ def test_comments(focus):
 
 def test_conflicting_intents_do_not_reorder_ties():
     assert DEFINITION in choose("checkout calls and comments", DEFINITION, COMMENT)
+
+
+@pytest.mark.parametrize(
+    "kind,focus,rows,target", [c for c in cases() if c[0] != "path"]
+)
+def test_symbol_selection(kind, focus, rows, target):
+    sent = visible(focus, rows)
+    if kind == "noise":
+        assert rows[0] not in sent
+    else:
+        assert target in sent
+
+
+@pytest.mark.parametrize("focus", ["修复 get", "查找 get 定义", "fix get()"])
+def test_short_declaration(focus):
+    assert "def get(" in choose(focus, "return get()", "def get(): pass")
