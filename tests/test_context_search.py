@@ -51,9 +51,7 @@ def test_conflicting_intents_do_not_reorder_ties():
     assert DEFINITION in choose("checkout calls and comments", DEFINITION, COMMENT)
 
 
-@pytest.mark.parametrize(
-    "kind,focus,rows,target", [c for c in cases() if c[0] != "path"]
-)
+@pytest.mark.parametrize("kind,focus,rows,target", list(cases()))
 def test_symbol_selection(kind, focus, rows, target):
     sent = visible(focus, rows)
     if kind == "noise":
@@ -65,3 +63,32 @@ def test_symbol_selection(kind, focus, rows, target):
 @pytest.mark.parametrize("focus", ["修复 get", "查找 get 定义", "fix get()"])
 def test_short_declaration(focus):
     assert "def get(" in choose(focus, "return get()", "def get(): pass")
+
+
+def test_file_hint_does_not_replace_a_source_match():
+    rows = ("src/cart.py:4:def cart():", "src/other.py:5:def checkout():")
+    assert rows[1] in visible("repair checkout in cart.py", rows)
+    assert rows[0] not in visible("inspect cart.py", rows)
+
+
+@pytest.mark.parametrize(
+    "focus",
+    [
+        "repair checkout in api/cart.py and ui/cart.py",
+        "repair checkout in mycart.py",
+        "repair checkout in cart.py",
+    ],
+)
+def test_ambiguous_or_missing_paths_keep_order(focus):
+    rows = ("ui/cart.py:4:def checkout():", "api/cart.py:5:def checkout():")
+    assert rows[0] in visible(focus, rows)
+
+
+def test_short_symbol_in_windows_path():
+    rows = (r"C:\src\ui\a.py:4:def get():", r"C:\src\api\a.py:5:def get():")
+    assert rows[1] in visible(r"repair get in api\a.py", rows)
+
+
+def test_dotted_method_name_is_not_a_file_hint():
+    rows = ("cart.py:4:def checkout():",)
+    assert rows[0] in visible("repair service.checkout", rows)

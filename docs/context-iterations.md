@@ -630,3 +630,24 @@ python -m scripts.context_search
 python -m scripts.context_diagnostics
 python -m pytest -q tests/test_context_search.py tests/test_context_diagnostics.py tests/test_log_focus.py
 ~~~
+
+## V60–V61　短函数名与同名文件
+
+V59 的通用英文关键词至少四个字符，get 和 run 在进入角色判断前已经被过滤。它只看搜索正文，目录不同、函数同名时两条定义仍然同分。固定回放把目标和干扰行放在普通截断不可见的位置，用同一份 scripts/context_symbols.py 对照三个版本。前两列越高越好，最后一列越低越好。
+
+| 版本 | 短函数名命中 | 指定文件命中 | 噪声误选 |
+|---|---:|---:|---:|
+| V59 9beb46f | 0/16 | 4/8 | 0/10 |
+| V60 53fc2ba | 16/16 | 4/8 | 0/10 |
+| V61 | 16/16 | 8/8 | 0/10 |
+
+- V60 只在用户明确请求定义、修复或调用时提取一个两到三字符的短名称，要求代码位置符合对应角色。普通诊断日志继续沿用原关键词长度。噪声对照包括普通英文词、字符串、注释、形参和包含目标的更长标识符。保留此改动，代价是语法覆盖有限，单字符和部分自然语言表达仍不支持。
+- V61 在关键词命中数和角色均相同后，用明确的单一文件提示打破平局。统一斜杠，在路径分量边界比较后缀，不读取文件。多文件提示没有路径优先级。初稿把 service.checkout 当成路径，导致函数名消失。收窄到常见扩展名并增加反例。仍可能混淆以已知扩展名结尾的符号，不支持带空格的完整路径。
+- 复审保留两项。额外用真实 rg 搜索临时目录下 api/cart.py 和 ui/cart.py，两个文件分别定义同名 get 或 checkout，按目录指定目标，经过 3800 和 1200 两次裁剪后 4/4 命中。V59 原三组搜索仍为 36/36，位置实验仍为 47/54，128077 输入字节。未增加模型调用。固定样例只反映目标行可见性，不能推断开放代码库误选率或修复成功率。
+
+~~~shell
+python -m scripts.context_symbols
+python -m scripts.context_search
+python -m scripts.context_diagnostics
+python -m pytest -q tests/test_context_search.py tests/test_context_diagnostics.py tests/test_log_focus.py
+~~~

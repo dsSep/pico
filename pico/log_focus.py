@@ -211,29 +211,50 @@ def short_symbol(focus, intent):
     return name
 
 
+_FILE_HINT = re.compile(
+    r"(?<![\w./-])(?:[A-Za-z]:/|/|\./)?(?:[\w.-]+/)*[\w.-]+\."
+    r"(?:pyi?|[cm]?[jt]sx?|java|kt|go|rs|rb|php|cs|cpp|cc|c|h|hpp|swift|vue|sql|sh|json|ya?ml|toml|md)\b",
+    re.IGNORECASE,
+)
+
+
+def path_match(path, hint):
+    if not path or not hint:
+        return False
+    path = path.replace("\\", "/")
+    return path == hint or path.endswith("/" + hint)
+
+
 def search_excerpt(text, size, focus):
     """Keep one matching source line, including its original location."""
     fallback = excerpt(text, size)
     if len(text) <= size or not focus:
         return fallback
-    terms = focus_terms(focus)
-    intent = search_intent(focus)
-    short = short_symbol(focus, intent)
-    best, score = "", (0, False)
+    query = focus[:1200].replace("\\", "/")
+    # Exclude recognized paths from keyword scoring. A dotted symbol such
+    # as service.checkout must still supply its method name.
+    files = {name.removeprefix("./") for name in _FILE_HINT.findall(query)}
+    hint = next(iter(files)) if len(files) == 1 else None
+    query = _FILE_HINT.sub(" ", query)
+    terms = focus_terms(query)
+    intent = search_intent(query)
+    short = short_symbol(query, intent)
+    best, score = "", (0, False, False)
     # Bound first-capture work without treating a cut line as a source match.
     sample = text if len(text) <= 32768 else text[:32768].rpartition("\n")[0]
     for line in sample.splitlines():
         if len(line) > min(240, size // 5):
             continue
-        match = re.match(r"^(?:[0-9]+:|.*?:[0-9]+:)(.*)$", line)
+        match = re.match(r"^(?:[0-9]+:|(.+?):[0-9]+:)(.*)$", line)
         if match:
-            hits = len(terms.intersection(_TERM.findall(match[1].casefold())))
-            if short and matches_intent(match[1], {short}, intent):
+            hits = len(terms.intersection(_TERM.findall(match[2].casefold())))
+            if short and matches_intent(match[2], {short}, intent):
                 rank = (hits + 1, True)
             elif not hits:
                 continue
             else:
-                rank = (hits, matches_intent(match[1], terms, intent))
+                rank = (hits, matches_intent(match[2], terms, intent))
+            rank = (*rank, path_match(match[1], hint))
             if rank > score:
                 best, score = line, rank
     return include_line(text, size, fallback, best)
