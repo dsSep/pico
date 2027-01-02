@@ -2,8 +2,36 @@
 
 import hashlib
 import json
+import re
 
 from .log_focus import repair_companions
+
+
+def eligible(text, clipped, focus):
+    """Avoid scanning the workspace for searches with nothing to recover."""
+    if len(text) > 32768:
+        return False
+    for line in clipped.splitlines():
+        match = re.search(r"\.py:\d+:\s*(?:async\s+)?def\s+(\w+)\s*\(", line)
+        if not match or len(line) > 240:
+            continue
+        if not re.search(
+            r"\b" + re.escape(match[1]) + r"\b", focus[:1200], re.IGNORECASE
+        ):
+            continue
+        extras = repair_companions(text, 1200, line)
+        return any(extra in clipped for extra in extras.values())
+    return False
+
+
+def unchanged(event):
+    evidence = event.get("evidence", {})
+    if "search_hash" in evidence:
+        return (
+            hashlib.sha256(event["content"].encode()).hexdigest()
+            == evidence["search_hash"]
+        )
+    return event["content"] == evidence.get("body")
 
 
 def plan(engine, data, prompt, cursor):
@@ -18,7 +46,7 @@ def plan(engine, data, prompt, cursor):
             continue
         event = engine.history[ref]
         evidence = event.get("evidence", {})
-        if not evidence.get("search_task") or event["content"] != evidence["body"]:
+        if not evidence.get("search_task") or not unchanged(event):
             continue
         rows = event["content"].splitlines()
         primary = fact["text"]
@@ -63,12 +91,15 @@ def restore(engine, focus, summary, selected, render):
         event.get("name") != "search"
         or event["role"] != "tool"
         or evidence.get("search_task") != hashlib.sha256(focus.encode()).hexdigest()
-        or event["content"] != evidence.get("body")
+        or not unchanged(event)
         or engine.evidence.stale(ref)
     ):
         return 0
     rows = event["content"].splitlines()
     if not all(0 <= i < len(rows) for i in (primary, *indices)):
+        return 0
+    valid = repair_companions(event["content"], 1200, rows[primary]).values()
+    if any(rows[i] not in valid for i in indices):
         return 0
     anchor = {"text": rows[primary], "refs": [ref]}
     visible = json.loads(summary.partition("\n")[2])

@@ -673,3 +673,30 @@ python -m scripts.context_complements --encoding o200k_base
 python -m scripts.context_complements --encoding cl100k_base
 python -m pytest -q tests/test_context_complements.py tests/test_context_search.py tests/test_context_diagnostics.py
 ~~~
+
+## V64–V65　摘要模型漏掉已发送的调用和断言怎么办
+
+使用 V65 的 scripts/context_recovery.py 在三个版本上回放 V63 的同一批输入。每组 24 次，手动和自动共 48 次。先断言三条证据都进入模拟客户端，再让它只在 next 里逐字保留定义及对应搜索事件引用。确认游标推进后构建下一轮 continue，检查任务请求。实验主动注入遗漏，不能推断模型真实遗漏率和修复成功率。
+
+| 版本 | 定义 | 调用 | 断言 | 手动组任务输入字节 | 自动组任务输入字节 |
+|---|---:|---:|---:|---:|---:|
+| V63 53c1315 | 48/48 | 0/48 | 0/48 | 6864 | 61464 |
+| V64 8a18628 | 48/48 | 48/48 | 48/48 | 9816 | 64416 |
+| V65 | 48/48 | 48/48 | 48/48 | 9816 | 64416 |
+
+V64 在检查点只保存原事件编号和行索引，核对最终发给摘要客户端的 JSON 事件。下次组装时检查任务、工作区摘要、事件内容、已展示的 next 引用、脱敏与剩余空间，最多补回两行，标为待核实的历史数据。原有近期事件先选，空间不足跳过。最初按 JSON 文本比较引用，在会话重排字段后失效，现按展示的 JSON 对象比较。每次平均增加 123 字节，不额外调用模型。仅恢复最新一次压缩中新发送并精确引用的搜索结果，后续再压缩可能清除关联。
+
+V65 复查了每个搜索事件的扫描与存储成本。下表以模拟快照计数，含采集和五次独立窗口事件重建，字节数按 json.dumps(event) 的 UTF-8 长度计算。计数不能直接代表运行时间。
+
+| 样本 | V63 扫描 / 字节 | V64 扫描 / 字节 | V65 扫描 / 字节 |
+|---|---:|---:|---:|
+| 单独定义 | 0 / 116 | 6 / 371 | 0 / 116 |
+| 同名冲突 | 0 / 2766 | 6 / 5671 | 0 / 2766 |
+| 可恢复 | 0 / 2735 | 6 / 5609 | 6 / 3027 |
+
+V65 先确认有同一任务的可恢复行再做快照。事件复用脱敏正文，只额外存指纹和元数据，旧版会话仍可读。为避免在扫描范围外遗漏同名定义，超过 32768 字符不建立恢复关联。可恢复场景仍有工作区扫描开销，任意被跟踪文件发生变化都可能使证据提前失效。未从搜索文本里提取路径去打开文件。
+
+~~~shell
+python -m scripts.context_recovery
+python -m pytest -q tests/test_context_recovery.py tests/test_context_complements.py tests/test_context_search.py tests/test_context_diagnostics.py
+~~~

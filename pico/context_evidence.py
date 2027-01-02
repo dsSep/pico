@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 
+from . import search_recovery
 from .log_focus import search_excerpt, search_intent
 from .token_budget import excerpt
 
@@ -46,7 +47,7 @@ class Evidence:
                 and re.search(
                     r"\b(?:repair|fix)\b|\u4fee\u590d", focus[:1200], re.IGNORECASE
                 )
-                and re.search(r"\.py:\d+:\s*(?:async\s+)?def\s+", clipped)
+                and search_recovery.eligible(text, clipped, focus)
                 and hasattr(self.agent, "capture_workspace_snapshot")
             ):
                 self.pending = (
@@ -77,6 +78,9 @@ class Evidence:
                     else excerpt(evidence["body"], 3800)
                 )
             ):
+                if "search_task" in evidence:
+                    body = evidence.pop("body")
+                    evidence["search_hash"] = hashlib.sha256(body.encode()).hexdigest()
                 event["evidence"] = evidence
         if event.get("name") == "recover_context":
             ref = event["args"].get("event")
@@ -96,6 +100,8 @@ class Evidence:
         evidence = item.get("evidence")
         if not evidence:
             return False
+        if "search_task" in evidence and not search_recovery.unchanged(item):
+            return True
         path = evidence["path"]
         if path not in self.cache:
             self.cache[path] = signature(self.agent, path)
@@ -193,10 +199,11 @@ class Evidence:
         if self.stale(ref):
             return f"Stale evidence #{ref}. Read the current file or rerun the check."
         evidence = self.engine.history[ref]["evidence"]
+        body = evidence.get("body", self.engine.history[ref]["content"])
         start = args.get("offset", 0)
         return (
-            f"Event #{ref}, stored length {len(evidence['body'])}, truncated={evidence['truncated']}\n"
-            + evidence["body"][start : start + 3000]
+            f"Event #{ref}, stored length {len(body)}, truncated={evidence['truncated']}\n"
+            + body[start : start + 3000]
         )
 
     def spec(self):

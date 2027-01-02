@@ -53,7 +53,41 @@ def exercise(body, focus, facts, auto, *, ref=1, keep=1):
     return engine, snapshot
 
 
+def profile():
+    """Count snapshot calls at capture and over five independent event builds."""
+    from unittest.mock import Mock
+
+    body, focus, facts = next(cases())
+    for name, content in (
+        ("single", facts[0]),
+        ("ambiguous", body + "\nother.py:5:def checkout(arg):"),
+        ("full", body),
+    ):
+        snap = Mock(return_value={})
+        agent = SimpleNamespace(
+            session={"history": [{"role": "user", "content": focus}]},
+            max_new_tokens=768,
+            redact_text=str,
+            capture_workspace_snapshot=snap,
+        )
+        engine = ContextEngine(agent, 4096)
+        args = {"pattern": "checkout"}
+        event = {
+            "role": "tool",
+            "name": "search",
+            "args": args,
+            "content": engine.evidence.capture("search", args, content),
+        }
+        engine.evidence.attach(event)
+        engine.history.append(event)
+        for _ in range(5):
+            engine.evidence.cache.clear()
+            engine.events(focus)
+        print(name, snap.call_count, len(json.dumps(event).encode()))
+
+
 def main():
+    profile()
     for auto in (False, True):
         counts = [0, 0, 0]
         cost = 0

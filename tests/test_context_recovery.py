@@ -64,3 +64,30 @@ def test_capture_scan_count():
     agent.capture_workspace_snapshot = Mock(wraps=agent.capture_workspace_snapshot)
     engine.build("continue")
     assert agent.capture_workspace_snapshot.call_count == 1
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_capture_without_recoverable_lines_never_scans(ambiguous):
+    body, focus, facts = next(cases())
+    engine, _ = exercise(body, focus, facts, False)
+    engine.agent.capture_workspace_snapshot = Mock(side_effect=AssertionError)
+    text = body + "\nother.py:5:def checkout(value):" if ambiguous else facts[0]
+    engine.evidence.capture("search", {"pattern": "checkout"}, text)
+    assert engine.evidence.pending is None
+
+
+def test_no_duplicate_search_body_and_stale_manual_recovery():
+    body, focus, facts = next(cases())
+    engine, _ = exercise(body, focus, facts, False)
+    event = engine.history[1]
+    assert "body" not in event["evidence"]
+    assert facts[0] in engine.evidence.recover({"event": 1})
+    event["content"] = "different"
+    assert "Stale evidence" in engine.evidence.recover({"event": 1})
+
+
+def test_corrupted_index_never_promotes_arbitrary_line():
+    body, focus, facts = next(cases())
+    engine, _ = exercise(body, focus, facts, False)
+    engine.state["search_lines"][-1] = 0
+    assert engine.build("continue")[1]["restored_search_lines"] == 0
