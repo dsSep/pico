@@ -69,3 +69,36 @@ def test_shell_scope_remains_workspace_wide(tmp_path):
     (tmp_path / "README.md").write_text("changed", encoding="utf8")
     assert not check(engine)
     assert engine.evidence.stale(2)
+
+
+def test_new_reference_in_previously_unrelated_file(tmp_path):
+    engine = fixture(tmp_path)
+    other = tmp_path / "other.py"
+    other.write_text("value = 43", encoding="utf8")
+    assert not check(engine)
+    other.write_text("value = CHECKOUT(2)", encoding="utf8")
+    assert check(engine)
+
+
+def test_existing_file_still_matters_after_last_match_removed(tmp_path):
+    engine = fixture(tmp_path)
+    (tmp_path / "view.py").write_text("result = 1", encoding="utf8")
+    assert check(engine)
+
+
+def test_regex_and_unrelated_patterns_keep_broad_scope():
+    text = "a.py:1:def checkout(total):\nb.py:4:checkout(total)"
+    assert search_freshness.literal(text, "checkout") == "checkout"
+    assert search_freshness.literal(text, "check.*") is None
+    assert search_freshness.literal(text, "total") is None
+    assert search_freshness.literal(text + "\nc.py:1:other()", "checkout") is None
+
+
+def test_previous_broad_digest_survives_upgrade(tmp_path):
+    engine = fixture(tmp_path)
+    evidence = engine.history[1]["evidence"]
+    evidence.pop("search_symbol")
+    evidence["digest"] = search_freshness.fingerprint(engine.agent)
+    assert not check(engine)
+    (tmp_path / "other.py").write_text("value = 43", encoding="utf8")
+    assert check(engine)

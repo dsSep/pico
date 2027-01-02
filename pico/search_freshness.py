@@ -33,14 +33,34 @@ def sources(root):
                     yield Path(entry.path)
 
 
-def fingerprint(agent, rows=None):
+def literal(text, pattern):
+    """Narrow only when a plain identifier covers every transmitted source row."""
+    if not isinstance(pattern, str) or not re.fullmatch(
+        r"[a-zA-Z_][a-zA-Z_0-9]{1,79}", pattern
+    ):
+        return None
+    needle = pattern.lower()
+    if not re.search(r"\bdef\s+" + needle + r"\s*\(", text.lower()):
+        return None
+    for line in text.splitlines():
+        row = _ROW.fullmatch(line)
+        if not row or needle not in row[3].lower():
+            return None
+    return needle
+
+
+def fingerprint(agent, rows=None, *, symbol=None):
     root = getattr(agent, "root", None)
     if not isinstance(root, Path):
         return None
+    needle = symbol.encode() if symbol else None
     snapshot = {}
     try:
         for path in sources(root):
             data = path.read_bytes()
+            # Still inspect new files and files that did not match at capture.
+            if needle and needle not in data.lower():
+                continue
             relative = path.relative_to(root).as_posix()
             snapshot[relative] = hashlib.sha256(data).hexdigest()
             if rows:
@@ -60,7 +80,7 @@ def fingerprint(agent, rows=None):
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
 
 
-def capture(agent, text):
+def capture(agent, text, symbol=None):
     if not isinstance(getattr(agent, "root", None), Path):
         return None
     rows = {}
@@ -71,4 +91,4 @@ def capture(agent, text):
         path = match[1].replace("\\", "/").removeprefix("./")
         rows.setdefault(path, []).append((int(match[2]), match[3].rstrip()))
     # None means unsupported input. An empty digest means verification failed.
-    return fingerprint(agent, rows) or ""
+    return fingerprint(agent, rows, symbol=symbol) or ""

@@ -50,14 +50,19 @@ class Evidence:
                 and search_recovery.eligible(text, clipped, focus)
                 and hasattr(self.agent, "capture_workspace_snapshot")
             ):
-                scoped = search_freshness.capture(self.agent, text)
+                symbol = search_freshness.literal(text, args.get("pattern"))
+                scoped = search_freshness.capture(self.agent, text, symbol)
                 self.pending = (
                     name,
                     dict(args),
                     {
                         "path": None,
                         **(
-                            {"digest": scoped, "python_scope": True}
+                            {
+                                "digest": scoped,
+                                "python_scope": True,
+                                "search_symbol": symbol,
+                            }
                             if scoped is not None
                             else {"digest": signature(self.agent, None)}
                         ),
@@ -107,14 +112,19 @@ class Evidence:
             return False
         if "search_task" in evidence and not search_recovery.unchanged(item):
             return True
-        path = ("python",) if evidence.get("python_scope") else evidence["path"]
+        path = evidence["path"]
+        if evidence.get("python_scope"):
+            symbol = evidence.get("search_symbol")
+            if symbol is not None and not isinstance(symbol, str):
+                return True
+            path = ("python", symbol)
         if path not in self.cache:
             self.cache[path] = self.current_signature(path)
         return not self.cache[path] or self.cache[path] != evidence["digest"]
 
     def current_signature(self, path):
-        if path == ("python",):
-            return search_freshness.fingerprint(self.agent)
+        if isinstance(path, tuple) and path[0] == "python":
+            return search_freshness.fingerprint(self.agent, symbol=path[1])
         return signature(self.agent, path)
 
     def changed_during_handoff(self):
