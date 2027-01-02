@@ -93,6 +93,17 @@ def main():
                 sum(rows[k] for k in RELEVANT),
                 len(RELEVANT),
             )
+        consumer = agent.root / "view.py"
+        hits = 0
+        for source in (
+            "from cart import checkout, preview\nvalue = checkout(preview())",
+            "from cart import preview as render\nvalue = render()",
+            "import cart\nvalue = cart.preview()",
+        ):
+            consumer.write_text(source, encoding="utf8")
+            hits += capture(agent, BASE) != capture(agent, UNRELATED["edit"])
+        print("external", hits, 3)
+        consumer.unlink()
         from pico import search_freshness
 
         key = search_freshness.scope("cart.py:2:def checkout(total):", "checkout")

@@ -38,3 +38,33 @@ def test_dynamic_lookup_does_not_discard_helpers(tmp_path):
     assert capture(agent, source) != capture(
         agent, source.replace("return 10", "return 11")
     )
+
+
+@pytest.mark.parametrize(
+    "consumer",
+    [
+        "from cart import checkout, preview\nvalue = checkout(preview())",
+        "from cart import preview as render\nvalue = render()",
+        "import cart\nvalue = cart.preview()",
+    ],
+)
+def test_cross_file_reference_keeps_helper(tmp_path, consumer):
+    (tmp_path / "view.py").write_text(consumer)
+    agent = SimpleNamespace(root=tmp_path)
+    assert capture(agent, BASE) != capture(agent, UNRELATED["edit"])
+
+
+def test_guard_budget_falls_back_to_file(tmp_path, monkeypatch):
+    agent = SimpleNamespace(root=tmp_path)
+    monkeypatch.setattr(search_freshness, "_MAX_SOURCE_BYTES", 5)
+    assert capture(agent, BASE) != capture(agent, UNRELATED["edit"])
+
+
+def test_guard_is_not_cached_across_edits(tmp_path):
+    agent = SimpleNamespace(root=tmp_path)
+    before = capture(agent, BASE)
+    consumer = tmp_path / "client.py"
+    consumer.write_text("import cart\ncart.preview()")
+    assert capture(agent, BASE) != before
+    consumer.write_text("x = 1")
+    assert capture(agent, BASE) == before

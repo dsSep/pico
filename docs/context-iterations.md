@@ -759,3 +759,25 @@ python -m scripts.context_source_edits
 python -m scripts.context_freshness
 python -m pytest -q tests/test_context_source_edits.py tests/test_context_freshness.py tests/test_context_recovery.py
 ~~~
+
+## V73–V75　文件末尾出现无关函数时，证据还能用吗？
+
+在临时工作区中，checkout 调用 price，price 调用 scale，scale 使用常量 RATE，文件末尾另有 preview。用 V75 的 scripts/context_functions.py 搭配四个版本，分别重写同一份文件，检查指纹变化。五个无关修改覆盖追加、编辑、删除、异步定义和改名。十三个需失效用例覆盖函数体、依赖、常量、行号、原文、同名冲突、调用、声明时副作用和语法错误。另加三个跨文件用例，分别由其他模块直接导入、别名导入或限定名称使用 preview，此时修改 preview 应触发失效。
+
+| 版本 | 无关修改误失效 | 应失效检出 | 跨文件检出 | 25 文件核验中位耗时 |
+|---|---:|---:|---:|---:|
+| V72 2ed8f06 | 5/5 | 13/13 | 3/3 | 10.30 ms |
+| V73 e277fc6 运行时 | 5/5 | 13/13 | 3/3 | 10.84 ms |
+| V74 92c7cce | 0/5 | 13/13 | 0/3 | 13.44 ms |
+| V75 | 0/5 | 13/13 | 3/3 | 14.66 ms |
+
+V73 只增加实验。仅比较目标定义的 ast.dump 虽然无误失效，却只检出 3/13，丢掉了依赖变化和源码位置，故不用于运行时。V74 用 AST 找出末尾最多 16 个简单的顶层函数，保留未裁剪部分的原文。遇到目标符号、已有引用、装饰器、默认参数、注解或不确定的动态查找等情况时保守处理。新指纹与旧版 code 模式分开保存。
+
+复审 V74 时发现模块外部可能依赖看似无关的函数。V75 在同一次遍历中暂存 Python 源码，其他文件只要提到候选名就保留该文件的原指纹。没有按模型提供的路径打开文件，也不跨请求保存源码。源码总量超过 2 MiB、文件数达到保护上限或候选名累计超过 64 时整批放弃函数裁剪。单文件超过 64 KiB 时不解析该文件。采用保守的文本检查会保留一部分无关引用，不解析运行时拼接的名称，也不建立完整跨模块依赖图。
+
+代价为本机 25 个同样含目标符号的小文件，11 次核验中位数比 V72 多 4.36 ms。样例只衡量指纹有效性和局部耗时。回放完整摘要恢复流程时，追加无关函数仍恢复两条证据，新增真实调用则回到失效提示。
+
+~~~shell
+python -m scripts.context_functions
+python -m pytest -q tests/test_context_functions.py tests/test_context_source_edits.py tests/test_context_freshness.py
+~~~

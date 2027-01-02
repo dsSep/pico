@@ -97,7 +97,7 @@ def source_view(data):
         return data.lower(), raw
 
 
-def function_source(data, word):
+def function_source(data, word, omitted):
     """Drop only simple trailing helpers whose names never occur in retained code."""
     if len(data) > 65536 or b"def " not in data:
         return data
@@ -141,10 +141,58 @@ def function_source(data, word):
         prefix = b"\n".join(lines[:start])
         if node.name.encode() in prefix:
             break
+        omitted.add(node.name.encode())
         end = start
     if end == len(lines):
         return data
     return source_view(b"\n".join(lines[:end]))[1]
+
+
+# Keep the cross-file guard bounded and local to one verification pass.
+_MAX_SOURCE_BYTES = 2 * 1024 * 1024
+_MAX_CANDIDATES = 64
+
+
+class _HelperGuard:
+    """Tentative edits are discarded together if the batch exceeds either bound."""
+
+    def __init__(self):
+        self.remaining = _MAX_SOURCE_BYTES
+        self.names_left = _MAX_CANDIDATES
+        self.contents = {}
+        self.candidates = []
+
+    def track(self, path, data):
+        self.remaining -= len(data)
+        if self.remaining < 0 or len(self.contents) >= 4096:
+            return False
+        if data:
+            self.contents[path] = data
+        return True
+
+    def offer(self, symbol, path, relative, significant, word):
+        omitted = set()
+        filtered = function_source(significant, word, omitted)
+        self.names_left -= len(omitted)
+        if self.names_left < 0:
+            return False
+        if omitted:
+            self.candidates.append(
+                (symbol, path, relative, omitted, hashlib.sha256(filtered).hexdigest())
+            )
+        return True
+
+    def apply(self, snapshots):
+        # A caller may use a helper never referenced by its defining module.
+        # Even a textual mention elsewhere vetoes omission.
+        for symbol, path, relative, omitted, digest in self.candidates:
+            if not any(
+                name in body
+                for other, body in self.contents.items()
+                if other != path
+                for name in omitted
+            ):
+                snapshots[symbol][relative] = digest
 
 
 def fingerprint(agent, rows=None, *, symbol=None):
@@ -172,9 +220,16 @@ def fingerprints(agent, symbols, rows=None):
         if key and key.startswith(("word:", "code:", "function:"))
     }
     snapshots = {symbol: {} for symbol in missing}
+    guard = (
+        _HelperGuard()
+        if any(key and key.startswith("function:") for key in missing)
+        else None
+    )
     try:
         for path in sources(root):
             data = path.read_bytes()
+            if guard and not guard.track(path, data):
+                guard = None
             # Still inspect new files and files that did not match at capture.
             lower = data.lower() if any(needles.values()) else b""
             hits = [
@@ -197,13 +252,15 @@ def fingerprints(agent, symbols, rows=None):
                         view, significant = source_view(data)
                         code_digest = hashlib.sha256(significant).hexdigest()
                     if words[symbol].search(view):
-                        if symbol.startswith("function:"):
-                            filtered = function_source(significant, words[symbol])
-                            snapshots[symbol][relative] = hashlib.sha256(
-                                filtered
-                            ).hexdigest()
-                        else:
-                            snapshots[symbol][relative] = code_digest
+                        snapshots[symbol][relative] = code_digest
+                        if (
+                            guard
+                            and symbol.startswith("function:")
+                            and not guard.offer(
+                                symbol, path, relative, significant, words[symbol]
+                            )
+                        ):
+                            guard = None
                 else:
                     snapshots[symbol][relative] = digest
             if rows:
@@ -220,6 +277,8 @@ def fingerprints(agent, symbols, rows=None):
         return missing
     if rows:
         return missing
+    if guard:
+        guard.apply(snapshots)
     return {
         symbol: hashlib.sha256(
             json.dumps(snapshot, sort_keys=True).encode()
