@@ -715,3 +715,25 @@ python -m pytest -q tests/test_context_recovery.py tests/test_context_complement
 ~~~shell
 python -m pytest -q tests/test_context_recovery.py tests/test_handoff_budget.py tests/test_handoff_race.py
 ~~~
+
+## V67–V69　搜索证据失效范围和重复读取
+
+V66 对可恢复搜索使用全工作区指纹。改动 README 也会导致 Python 搜索证据失效。用 V69 的 scripts/context_freshness.py 搭配各版 pico 包，在 Windows 临时目录中运行 Pico 的 tool_search。单词组含 245 个文件，其中 28 个 Python 文件。每次独立清空缓存，记录一次核验读取的文件数和字节，另取七次热缓存计时的中位数。四词组新增六个 Python 文件，每个阶段独立计数。
+
+| 版本 | 单次读取文件 / 字节 | 单次中位 ms | 无关改动误失效 | 应失效命中 | 四词组装 / 推理后重检读取次数 |
+|---|---:|---:|---:|---:|---:|
+| V66 dd9c896 | 245 / 1106011 | 180.33 | 2/2 | 4/4 | 251 / 251 |
+| V67 750bfb1 | 28 / 110678 | 13.31 | 1/2 | 4/4 | 34 / 34 |
+| V68 148e6f7 | 28 / 110678 | 14.41 | 0/2 | 4/4 | 136 / 136 |
+| V69 | 28 / 110678 | 12.47 | 0/2 | 4/4 | 34 / 34 |
+
+无关样例分别改 README 和不含目标符号的 other.py。相关样例改函数定义、改调用、删测试文件和新增同名函数。文件数量、缓存状态和系统都会影响计时，不外推为端到端提速或统计显著性。
+
+- V67 仅对带路径和行号的纯 Python 结果缩小核验范围。枚举工作区普通源码文件，跳过项目忽略目录、符号链接和 Windows 重解析点。只用枚举得到的路径读取文件，对照来源行，不按工具文本中的路径打开文件。读取失败、内容不符则失效。混合输出保留原策略，Shell 仍检查整个工作区。
+- V68 对与定义名一致且覆盖全部结果行的普通标识符，仅将包含该字符串的源码文件纳入指纹。每次仍检查全部 Python 文件，以发现新匹配。正则查询等继续使用较宽范围。字符串或注释中出现该词也会被纳入，属于保守判断。
+- V69 修复 V68 在多词场景的重复读取。活动窗口最多 32 个不同标识符共用一次遍历，按词独立计算文件集合。模型返回后重新读取参与核验的文件，不跨阶段保留文件内容。改变一个调用文件的测试验证了重检能发现变化，且重建后只使对应事件失效。每个搜索初次采集仍需单独核验，多个批次或历史摘要单独查询可能再次遍历。
+
+~~~shell
+python -m scripts.context_freshness
+python -m pytest -q tests/test_context_freshness.py tests/test_context_recovery.py tests/test_snapshot_scope.py tests/test_handoff_race.py
+~~~

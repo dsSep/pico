@@ -166,7 +166,7 @@ class ContextEngine:
         result = []
         for index in range(self.state["cursor"], len(self.history)):
             item = self.history[index]
-            if self.evidence.stale(index):
+            if self.evidence.stale(index, batch=True):
                 result.append(
                     (
                         index,

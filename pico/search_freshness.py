@@ -50,19 +50,33 @@ def literal(text, pattern):
 
 
 def fingerprint(agent, rows=None, *, symbol=None):
+    return fingerprints(agent, [symbol], rows)[symbol]
+
+
+def fingerprints(agent, symbols, rows=None):
+    """One source traversal per batch. Do not cache file bytes across requests."""
+    missing = dict.fromkeys(symbols)
     root = getattr(agent, "root", None)
     if not isinstance(root, Path):
-        return None
-    needle = symbol.encode() if symbol else None
-    snapshot = {}
+        return missing
+    needles = {symbol: symbol.encode() if symbol else None for symbol in missing}
+    snapshots = {symbol: {} for symbol in missing}
     try:
         for path in sources(root):
             data = path.read_bytes()
             # Still inspect new files and files that did not match at capture.
-            if needle and needle not in data.lower():
+            lower = data.lower() if any(needles.values()) else b""
+            hits = [
+                symbol
+                for symbol, needle in needles.items()
+                if not needle or needle in lower
+            ]
+            if not hits:
                 continue
             relative = path.relative_to(root).as_posix()
-            snapshot[relative] = hashlib.sha256(data).hexdigest()
+            digest = hashlib.sha256(data).hexdigest()
+            for symbol in hits:
+                snapshots[symbol][relative] = digest
             if rows:
                 # Match against enumerated files, never resolve a returned location.
                 matches = rows.pop(relative, []) + rows.pop(path.as_posix(), [])
@@ -72,12 +86,17 @@ def fingerprint(agent, rows=None, *, symbol=None):
                         n > len(lines) or lines[n - 1].rstrip() != value
                         for n, value in matches
                     ):
-                        return None
+                        return missing
     except (OSError, UnicodeError):
-        return None
+        return missing
     if rows:
-        return None
-    return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+        return missing
+    return {
+        symbol: hashlib.sha256(
+            json.dumps(snapshot, sort_keys=True).encode()
+        ).hexdigest()
+        for symbol, snapshot in snapshots.items()
+    }
 
 
 def capture(agent, text, symbol=None):

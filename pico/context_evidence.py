@@ -8,6 +8,8 @@ from . import search_freshness, search_recovery
 from .log_focus import search_excerpt, search_intent
 from .token_budget import excerpt
 
+SEARCH_BATCH = 32
+
 
 def signature(agent, path, *, snapshot=None):
     if path:
@@ -97,7 +99,7 @@ class Evidence:
             if type(ref) is int and 0 <= ref < len(self.engine.history):
                 event["derived_from"] = ref
 
-    def stale(self, index):
+    def stale(self, index, *, batch=False):
         history = self.engine.history
         if not 0 <= index < len(history):
             return True
@@ -118,21 +120,47 @@ class Evidence:
             if symbol is not None and not isinstance(symbol, str):
                 return True
             path = ("python", symbol)
+            if path not in self.cache:
+                self._cache_search(index, symbol, batch)
         if path not in self.cache:
-            self.cache[path] = self.current_signature(path)
+            self.cache[path] = signature(self.agent, path)
         return not self.cache[path] or self.cache[path] != evidence["digest"]
 
-    def current_signature(self, path):
-        if isinstance(path, tuple) and path[0] == "python":
-            return search_freshness.fingerprint(self.agent, symbol=path[1])
-        return signature(self.agent, path)
+    def _cache_search(self, index, symbol, batch):
+        history = self.engine.history
+        symbols = {symbol}
+        if batch:
+            for i in range(index + 1, len(history)):
+                other = history[i].get("evidence") or {}
+                key = other.get("search_symbol")
+                if (
+                    other.get("python_scope")
+                    and (key is None or isinstance(key, str))
+                    and ("python", key) not in self.cache
+                ):
+                    symbols.add(key)
+                    if len(symbols) >= SEARCH_BATCH:
+                        break
+        for key, digest in search_freshness.fingerprints(self.agent, symbols).items():
+            self.cache["python", key] = digest
 
     def changed_during_handoff(self):
         """Recheck only sources consulted while preparing this handoff."""
+        symbols = [key[1] for key in self.cache if isinstance(key, tuple)]
         changed = any(
-            self.current_signature(path) != digest
+            signature(self.agent, path) != digest
             for path, digest in self.cache.items()
+            if not isinstance(path, tuple)
         )
+        for start in range(0, len(symbols), SEARCH_BATCH):
+            if changed:
+                break
+            current = search_freshness.fingerprints(
+                self.agent, symbols[start : start + SEARCH_BATCH]
+            )
+            changed = any(
+                self.cache["python", key] != digest for key, digest in current.items()
+            )
         if changed:
             self.cache.clear()
         return changed

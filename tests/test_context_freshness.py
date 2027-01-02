@@ -102,3 +102,20 @@ def test_previous_broad_digest_survives_upgrade(tmp_path):
     assert not check(engine)
     (tmp_path / "other.py").write_text("value = 43", encoding="utf8")
     assert check(engine)
+
+
+def test_batch_rechecks_once_and_isolates_changed_symbol(tmp_path):
+    from pathlib import Path
+
+    from scripts.context_freshness import multi
+
+    engine = multi(tmp_path)
+    read = Path.read_bytes
+    with patch.object(Path, "read_bytes", autospec=True, side_effect=read) as reads:
+        assert not any("stale]" in line for _, line in engine.events())
+        assert reads.call_count == 10
+        (tmp_path / "configure_view.py").write_text("result = configure(3)")
+        assert engine.evidence.changed_during_handoff()
+        assert reads.call_count == 20
+        assert [i for i, line in engine.events() if "stale]" in line] == [7]
+        assert reads.call_count == 30

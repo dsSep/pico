@@ -51,6 +51,27 @@ def check(engine):
     return engine.evidence.stale(1)
 
 
+def multi(root):
+    names = ["request", "calculate", "configure"]
+    for name in names:
+        (root / (name + ".py")).write_text(f"def {name}(total): return total")
+        (root / (name + "_view.py")).write_text(f"result = {name}(1)")
+    engine = fixture(root)
+    for name in names:
+        engine.history.append({"role": "user", "content": "repair " + name})
+        args = {"pattern": name}
+        body = tool_search(engine.agent, args)
+        event = {
+            "role": "tool",
+            "name": "search",
+            "args": args,
+            "content": engine.evidence.capture("search", args, body),
+        }
+        engine.evidence.attach(event)
+        engine.history.append(event)
+    return engine
+
+
 def main():
     with TemporaryDirectory() as directory:
         root = Path(directory)
@@ -95,6 +116,15 @@ def main():
                     path.unlink()
                 else:
                     path.write_bytes(before)
+
+        engine = multi(root)
+        with patch.object(Path, "read_bytes", track):
+            reads.clear()
+            engine.events("repair configure")
+            print("events", len(reads))
+            reads.clear()
+            assert not engine.evidence.changed_during_handoff()
+            print("handoff", len(reads))
 
 
 if __name__ == "__main__":
