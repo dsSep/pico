@@ -1,10 +1,12 @@
 """Fingerprint Python search evidence without opening paths from tool text."""
 
 import hashlib
+import io
 import json
 import os
 import re
 import stat
+import tokenize
 from pathlib import Path
 
 from .workspace import IGNORED_PATH_NAMES
@@ -55,9 +57,37 @@ def scope(text, pattern):
     if not symbol:
         return None
     word = re.compile(r"\b" + re.escape(symbol) + r"\b", re.IGNORECASE)
-    if all(word.search(_ROW.fullmatch(line)[3]) for line in text.splitlines()):
-        return "word:" + symbol
+    sources = [_ROW.fullmatch(line)[3] for line in text.splitlines()]
+    if all(word.search(source) for source in sources):
+        # If any captured row might be a comment, keep checking its exact bytes.
+        return (
+            "word:" if any("#" in source for source in sources) else "code:"
+        ) + symbol
     return symbol
+
+
+def source_view(data):
+    """Return searchable code and bytes through the last code line, preserving locations."""
+    raw = data.rstrip(b"\r\n")
+    if b"#" not in data or len(data) > 262144:
+        return data.lower(), raw
+    try:
+        lines = data.decode("utf8").split("\n")
+        code = lines.copy()
+        for token in tokenize.generate_tokens(io.StringIO("\n".join(lines)).readline):
+            if token.type == tokenize.ERRORTOKEN:
+                return data.lower(), raw
+            if token.type == tokenize.COMMENT:
+                row, col = token.start
+                code[row - 1] = code[row - 1][:col]
+        end = len(code)
+        while end and not code[end - 1].strip():
+            end -= 1
+        return "\n".join(code).encode().lower(), "\n".join(lines[:end]).encode().rstrip(
+            b"\r\n"
+        )
+    except (UnicodeError, SyntaxError, tokenize.TokenError):
+        return data.lower(), raw
 
 
 def fingerprint(agent, rows=None, *, symbol=None):
@@ -71,13 +101,15 @@ def fingerprints(agent, symbols, rows=None):
     if not isinstance(root, Path):
         return missing
     needles = {
-        symbol: symbol.removeprefix("word:").encode() if symbol else None
+        symbol: symbol.removeprefix("word:").removeprefix("code:").encode()
+        if symbol
+        else None
         for symbol in missing
     }
     words = {
         key: re.compile(rb"\b" + re.escape(needle) + rb"\b")
         for key, needle in needles.items()
-        if key and key.startswith("word:")
+        if key and key.startswith(("word:", "code:"))
     }
     snapshots = {symbol: {} for symbol in missing}
     try:
@@ -98,8 +130,16 @@ def fingerprints(agent, symbols, rows=None):
                 continue
             relative = path.relative_to(root).as_posix()
             digest = hashlib.sha256(data).hexdigest()
+            view = None
             for symbol in hits:
-                snapshots[symbol][relative] = digest
+                if symbol and symbol.startswith("code:"):
+                    if view is None:
+                        view, significant = source_view(data)
+                        code_digest = hashlib.sha256(significant).hexdigest()
+                    if words[symbol].search(view):
+                        snapshots[symbol][relative] = code_digest
+                else:
+                    snapshots[symbol][relative] = digest
             if rows:
                 # Match against enumerated files, never resolve a returned location.
                 matches = rows.pop(relative, []) + rows.pop(path.as_posix(), [])

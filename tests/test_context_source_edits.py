@@ -25,3 +25,33 @@ def test_legacy_substring_fingerprint_is_not_reinterpreted(tmp_path):
 def test_mixed_original_lines_keep_substring_scope():
     text = "cart.py:1:def checkout(total):\nother.py:1:checkout_preview = 1"
     assert search_freshness.scope(text, "checkout") == "checkout"
+
+
+def test_comment_edits_and_source_changes(tmp_path):
+    assert all(expected == actual for expected, actual in replay(tmp_path))
+
+
+def test_line_shift_changes_evidence(tmp_path):
+    engine = fixture(tmp_path)
+    path = tmp_path / "view.py"
+    path.write_bytes(b"# line moved\n" + path.read_bytes())
+    assert check(engine)
+
+
+def test_real_comment_in_original_results_needs_raw_validation():
+    text = "cart.py:1:def checkout(total):\nother.py:1:# checkout"
+    assert search_freshness.scope(text, "checkout") == "word:checkout"
+
+
+def test_multiline_strings_and_incomplete_source():
+    for data in (
+        b'x="""abc\n# checkout\n"""',
+        b'x="""abc\n# checkout',
+        b"\xff # checkout",
+    ):
+        assert b"checkout" in search_freshness.source_view(data)[0]
+
+
+def test_hash_in_directory_is_not_source_code():
+    text = "tmp/#session/cart.py:1:def checkout(total):"
+    assert search_freshness.scope(text, "checkout") == "code:checkout"
