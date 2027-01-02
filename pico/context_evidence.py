@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from . import search_recovery
+from . import search_freshness, search_recovery
 from .log_focus import search_excerpt, search_intent
 from .token_budget import excerpt
 
@@ -50,12 +50,17 @@ class Evidence:
                 and search_recovery.eligible(text, clipped, focus)
                 and hasattr(self.agent, "capture_workspace_snapshot")
             ):
+                scoped = search_freshness.capture(self.agent, text)
                 self.pending = (
                     name,
                     dict(args),
                     {
                         "path": None,
-                        "digest": signature(self.agent, None),
+                        **(
+                            {"digest": scoped, "python_scope": True}
+                            if scoped is not None
+                            else {"digest": signature(self.agent, None)}
+                        ),
                         "body": clipped,
                         "truncated": clipped != text,
                         "search_task": hashlib.sha256(focus.encode()).hexdigest(),
@@ -102,15 +107,21 @@ class Evidence:
             return False
         if "search_task" in evidence and not search_recovery.unchanged(item):
             return True
-        path = evidence["path"]
+        path = ("python",) if evidence.get("python_scope") else evidence["path"]
         if path not in self.cache:
-            self.cache[path] = signature(self.agent, path)
+            self.cache[path] = self.current_signature(path)
         return not self.cache[path] or self.cache[path] != evidence["digest"]
+
+    def current_signature(self, path):
+        if path == ("python",):
+            return search_freshness.fingerprint(self.agent)
+        return signature(self.agent, path)
 
     def changed_during_handoff(self):
         """Recheck only sources consulted while preparing this handoff."""
         changed = any(
-            signature(self.agent, path) != digest for path, digest in self.cache.items()
+            self.current_signature(path) != digest
+            for path, digest in self.cache.items()
         )
         if changed:
             self.cache.clear()
