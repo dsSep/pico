@@ -610,3 +610,23 @@ V54 的初步探针把单独的 continue 当作延续任务，但会话里没有
 python -m scripts.context_diagnostics
 python -m pytest -q tests/test_context_diagnostics.py tests/test_log_focus.py tests/test_context_policy.py
 ~~~
+
+## V58–V59　同分搜索结果怎样选行
+
+V57 遇到同分时取第一条。将目标和干扰项对调，目标没有变化，选中结果却跟着变化。用同一份 scripts/context_search.py 调用 Pico 的 tool_search，分别搜单文件和目录。每个请求配三种干扰项、两种顺序、两种路径，各 12 例。结果经过 3800 和 1200 两次裁剪，检查是否仍含目标行。三个版本用 rg 和 Python 回退搜索各跑一次，两组结果一致。两种后端复用同一批数据，不叠加样本量。
+
+| 版本 | 修复函数，期望定义 | 找调用 | 找注释 | 合计 |
+|---|---:|---:|---:|---:|
+| V57 56828cb | 6/12 | 6/12 | 6/12 | 18/36 |
+| V58 8323d34 | 12/12 | 6/12 | 6/12 | 24/36 |
+| V59 | 12/12 | 12/12 | 12/12 | 36/36 |
+
+- V58 保持关键词命中数优先。同分时，修复或定义请求优先保留声明名匹配的行，避免把参数里出现目标名的其他声明选为目标。修复意图到声明的映射是一项假设，实际缺陷也可能在调用方。
+- V59 显式调用、注释意图优先于修复默认值。多个角色同时出现时不打破平局。只做行级匹配，无法准确解析字符串、嵌套表达式或跨行调用。代价是额外的正则匹配，没有新增模型请求或扩大摘录上限。
+- 复查保留两项。原有位置实验仍为 47/54，128077 输入字节。新实验只衡量固定 Python 片段中的目标行可见性，未衡量修复成功率。后续应验证多个同名定义、短标识符和用途词干扰。
+
+~~~shell
+python -m scripts.context_search
+python -m scripts.context_diagnostics
+python -m pytest -q tests/test_context_search.py tests/test_context_diagnostics.py tests/test_log_focus.py
+~~~

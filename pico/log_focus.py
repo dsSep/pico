@@ -140,11 +140,44 @@ def focused_excerpt(text, size, focus):
     return include_line(text, size, fallback, best)
 
 
-def definition_match(source, terms):
-    match = re.match(
-        r"\s*(?:async\s+)?(?:def|class|function)\s+([A-Za-z_]\w*)\b", source
+def search_intent(focus):
+    """Resolve explicit roles before the weaker default for repairs."""
+    text = focus[:1200].casefold()
+    roles = [
+        role
+        for role, pattern in (
+            ("comment", r"\bcomments?\b|\u6ce8\u91ca"),
+            ("call", r"\b(?:calls?|callers?|call sites?)\b|\u8c03\u7528"),
+            (
+                "definition",
+                r"\b(?:definition|implementation)\b|\u5b9a\u4e49|\u5b9e\u73b0",
+            ),
+        )
+        if re.search(pattern, text)
+    ]
+    if roles:
+        return roles[0] if len(roles) == 1 else None
+    return "definition" if re.search(r"\b(?:fix|repair)\b|\u4fee\u590d", text) else None
+
+
+def matches_intent(source, terms, intent):
+    if not intent:
+        return False
+    source = source.lstrip()
+    if source.startswith(("#", "//", "/*")):
+        return intent == "comment"
+    declaration = re.match(
+        r"(?:async\s+)?(?:def|class|function)\s+([A-Za-z_]\w*)\b", source
     )
-    return bool(match and match[1].casefold() in terms)
+    if declaration:
+        return intent == "definition" and declaration[1].casefold() in terms
+    if intent == "call":
+        code = re.split(r"""#|//|["']""", source, maxsplit=1)[0]
+        return any(
+            name.casefold() in terms
+            for name in re.findall(r"\b([A-Za-z_]\w*)\s*\(", code)
+        )
+    return False
 
 
 def search_excerpt(text, size, focus):
@@ -153,11 +186,7 @@ def search_excerpt(text, size, focus):
     if len(text) <= size or not focus:
         return fallback
     terms = focus_terms(focus)
-    prefer_definition = re.search(
-        r"\b(?:fix|repair|definition|implementation)\b|\u4fee\u590d|\u5b9a\u4e49|\u5b9e\u73b0",
-        focus[:1200],
-        re.IGNORECASE,
-    )
+    intent = search_intent(focus)
     best, score = "", (0, False)
     # Bound first-capture work without treating a cut line as a source match.
     sample = text if len(text) <= 32768 else text[:32768].rpartition("\n")[0]
@@ -169,7 +198,7 @@ def search_excerpt(text, size, focus):
             hits = len(terms.intersection(_TERM.findall(match[1].casefold())))
             if not hits:
                 continue
-            rank = (hits, bool(prefer_definition) and definition_match(match[1], terms))
+            rank = (hits, matches_intent(match[1], terms, intent))
             if rank > score:
                 best, score = line, rank
     return include_line(text, size, fallback, best)

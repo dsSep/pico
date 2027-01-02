@@ -22,3 +22,29 @@ def test_definition(focus, other):
 def test_stronger_match_and_neutral_requests_keep_their_priority():
     assert CALL in choose("inspect checkout", CALL, DEFINITION)
     assert COMMENT in choose("repair checkout total example", COMMENT, DEFINITION)
+
+
+@pytest.mark.parametrize(
+    "focus", ["find checkout calls", "修复 checkout 调用", "checkout callers"]
+)
+@pytest.mark.parametrize(
+    "other",
+    [
+        COMMENT,
+        DEFINITION,
+        EXAMPLE,
+        'text = "checkout(total)"',
+        "x = 0 # checkout(total)",
+    ],
+)
+def test_calls(focus, other):
+    assert CALL in choose(focus, other, CALL)
+
+
+@pytest.mark.parametrize("focus", ["find checkout comments", "修复 checkout 注释"])
+def test_comments(focus):
+    assert COMMENT in choose(focus, DEFINITION, COMMENT)
+
+
+def test_conflicting_intents_do_not_reorder_ties():
+    assert DEFINITION in choose("checkout calls and comments", DEFINITION, COMMENT)
