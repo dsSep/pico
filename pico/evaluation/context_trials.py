@@ -201,7 +201,7 @@ def run(root, task, repeat, arm, profile="legacy"):
     if arm in "ABCD":
         engine.rule_views = lambda *args, **kwargs: ([], 0)
     if arm not in "FGHIJ":
-        engine.evidence.stale = lambda i: False
+        engine.evidence.stale = lambda i, *, batch=False: False
     history = agent.session["history"]
 
     def add(role, content, **extra):
