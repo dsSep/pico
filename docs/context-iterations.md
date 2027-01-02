@@ -651,3 +651,25 @@ python -m scripts.context_search
 python -m scripts.context_diagnostics
 python -m pytest -q tests/test_context_search.py tests/test_context_diagnostics.py tests/test_log_focus.py
 ~~~
+
+## V62–V63　跨文件修复时保留互补证据
+
+固定两种函数名 checkout、get，定义、调用、断言共六种排列，分别使用两档填充长度。对同一份搜索文本先按 3800、再按 1200 字符裁剪。正常组检查三条原文是否都可见。冲突组把断言换成另一个模块里的同名定义，用户明确指定主文件，检查是否主动补入了无法确定归属的调用。每组三版使用 V63 的同一份 scripts/context_complements.py。
+
+| 版本 | 正常组主定义 | 三条同时可见 | 冲突组主定义 | 冲突组补入不明调用 |
+|---|---:|---:|---:|---:|
+| V61 92cc92d | 24/24 | 0/24 | 24/24 | 0/24 |
+| V62 f14d04e | 24/24 | 24/24 | 24/24 | 24/24 |
+| V63 | 24/24 | 24/24 | 24/24 | 0/24 |
+
+- V62 只对修复请求中选中的 Python 函数声明尝试补行。从其他 Python 文件各取至多一条直接调用和一条 assert，优先断言，保留位置。用原摘录首尾的空间支付插入成本。边界测试发现补入调用会挤掉原本可见的断言，已要求候选不能丢掉已选中的可见目标，不能重复插入，也不能超过原单行版本的字节数。代价是首尾其他内容可能减少。
+- V63 复审后放弃找到两行就停止扫描的做法。最多再扫同一段 32768 字符，发现其他同名定义就放弃额外选行。没有追踪导入、别名、作用域或扫描范围外的声明。保留两项改动，不能将候选行视为调用关系已验证或测试已失败。
+- 正常组的 24 段最终摘录合计均为 29208 字节。o200k_base 从 9672 变为 9660 token，cl100k_base 从 9720 变为 9756 token。字节相同仍有分词差异，最终请求仍由原预算检查控制。实验只衡量裁剪后的可见性，没有调用模型，也没有测修复成功率。
+- 另用 Pico 的 tool_search 和本机 rg 在临时目录查找两个符号，cart.py、view.py 和 test_cart.py 各含一条目标证据，两组均保留三条。既有位置回放维持 47/54。
+
+~~~shell
+python -m scripts.context_complements
+python -m scripts.context_complements --encoding o200k_base
+python -m scripts.context_complements --encoding cl100k_base
+python -m pytest -q tests/test_context_complements.py tests/test_context_search.py tests/test_context_diagnostics.py
+~~~

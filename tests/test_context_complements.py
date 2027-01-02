@@ -67,3 +67,17 @@ def test_visible_assertion_must_survive_adding_call():
     assert CHECK in before
     sent = search_excerpt(text, 1200, "repair checkout")
     assert PRIMARY in sent and CHECK in sent
+
+
+def test_competing_definition_disables_ambiguous_promotion():
+    from scripts.context_complements import conflicts
+
+    for body, focus, primary, call in conflicts():
+        sent = replay(body, focus)
+        assert primary in sent and call not in sent
+
+
+def test_late_async_definition_outside_candidate_length_still_counts():
+    other = "other.py:45:async def checkout(" + "data, " * 50 + "):"
+    sent = replay(padded(PRIMARY, CALL, CHECK, other), "repair checkout in src/cart.py")
+    assert PRIMARY in sent and CALL not in sent and CHECK not in sent

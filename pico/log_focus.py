@@ -237,15 +237,23 @@ def repair_excerpt(sample, text, size, fallback, primary):
     definition = re.match(r"\s*(?:async\s+)?def\s+(\w+)\s*\(", row[2])
     if not definition:
         return single
-    call = re.compile(r"(?<![\w.])" + re.escape(definition[1]) + r"\s*\(")
+    symbol = re.escape(definition[1])
+    call = re.compile(r"(?<![\w.])" + symbol + r"\s*\(")
+    competing = re.compile(r"\s*(?:async\s+)?def\s+" + symbol + r"\s*\(")
     extras = {}
     for line in sample.splitlines():
-        if len(line) > min(240, size // 5):
+        # A second declaration can appear after both companions. A file
+        # hint identifies the target but cannot resolve another file's imports.
+        if line == primary:
             continue
         candidate = _SEARCH_ROW.match(line)
+        if not candidate or not (candidate[1] or "").endswith(".py"):
+            continue
+        if competing.match(candidate[2]):
+            return single
         if (
-            not candidate
-            or not (candidate[1] or "").endswith(".py")
+            len(extras) == 2
+            or len(line) > min(240, size // 5)
             or candidate[1] == row[1]
         ):
             continue
@@ -254,8 +262,6 @@ def repair_excerpt(sample, text, size, fallback, primary):
             continue
         role = "assert" if re.match(r"assert\b", code) else "call"
         extras.setdefault(role, line)
-        if len(extras) == 2:
-            break
     protected = [fact for fact in extras.values() if fact in single]
     selected = [primary]
     result = single
