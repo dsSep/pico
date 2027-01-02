@@ -225,8 +225,55 @@ def path_match(path, hint):
     return path == hint or path.endswith("/" + hint)
 
 
+_SEARCH_ROW = re.compile(r"^(?:[0-9]+:|(.+?):[0-9]+:)(.*)$")
+
+
+def repair_excerpt(sample, text, size, fallback, primary):
+    """Add at most one direct call and one assertion for the selected Python function."""
+    single = include_line(text, size, fallback, primary)
+    row = _SEARCH_ROW.match(primary)
+    if not row or not (row[1] or "").endswith(".py"):
+        return single
+    definition = re.match(r"\s*(?:async\s+)?def\s+(\w+)\s*\(", row[2])
+    if not definition:
+        return single
+    call = re.compile(r"(?<![\w.])" + re.escape(definition[1]) + r"\s*\(")
+    extras = {}
+    for line in sample.splitlines():
+        if len(line) > min(240, size // 5):
+            continue
+        candidate = _SEARCH_ROW.match(line)
+        if (
+            not candidate
+            or not (candidate[1] or "").endswith(".py")
+            or candidate[1] == row[1]
+        ):
+            continue
+        code = re.split(r"""#|["']""", candidate[2].strip(), maxsplit=1)[0]
+        if re.match(r"(?:async\s+)?(?:def|class)\s", code) or not call.search(code):
+            continue
+        role = "assert" if re.match(r"assert\b", code) else "call"
+        extras.setdefault(role, line)
+        if len(extras) == 2:
+            break
+    protected = [fact for fact in extras.values() if fact in single]
+    selected = [primary]
+    result = single
+    for role in ("assert", "call"):
+        line = extras.get(role)
+        if not line or line in result:
+            continue
+        trial = include_line(text, size, fallback, _GAP.join([*selected, line]))
+        if len(trial.encode()) <= len(single.encode()) and all(
+            trial.count(fact) == 1 for fact in [*selected, *protected, line]
+        ):
+            selected.append(line)
+            result = trial
+    return result
+
+
 def search_excerpt(text, size, focus):
-    """Keep one matching source line, including its original location."""
+    """Select a source line and, for repairs, complementary evidence."""
     fallback = excerpt(text, size)
     if len(text) <= size or not focus:
         return fallback
@@ -245,7 +292,7 @@ def search_excerpt(text, size, focus):
     for line in sample.splitlines():
         if len(line) > min(240, size // 5):
             continue
-        match = re.match(r"^(?:[0-9]+:|(.+?):[0-9]+:)(.*)$", line)
+        match = _SEARCH_ROW.match(line)
         if match:
             hits = len(terms.intersection(_TERM.findall(match[2].casefold())))
             if short and matches_intent(match[2], {short}, intent):
@@ -257,6 +304,13 @@ def search_excerpt(text, size, focus):
             rank = (*rank, path_match(match[1], hint))
             if rank > score:
                 best, score = line, rank
+    if (
+        best
+        and intent == "definition"
+        and score[1]
+        and re.search(r"\b(?:fix|repair)\b|\u4fee\u590d", query, re.IGNORECASE)
+    ):
+        return repair_excerpt(sample, text, size, fallback, best)
     return include_line(text, size, fallback, best)
 
 
