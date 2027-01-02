@@ -140,13 +140,25 @@ def focused_excerpt(text, size, focus):
     return include_line(text, size, fallback, best)
 
 
+def definition_match(source, terms):
+    match = re.match(
+        r"\s*(?:async\s+)?(?:def|class|function)\s+([A-Za-z_]\w*)\b", source
+    )
+    return bool(match and match[1].casefold() in terms)
+
+
 def search_excerpt(text, size, focus):
     """Keep one matching source line, including its original location."""
     fallback = excerpt(text, size)
     if len(text) <= size or not focus:
         return fallback
     terms = focus_terms(focus)
-    best, score = "", 0
+    prefer_definition = re.search(
+        r"\b(?:fix|repair|definition|implementation)\b|\u4fee\u590d|\u5b9a\u4e49|\u5b9e\u73b0",
+        focus[:1200],
+        re.IGNORECASE,
+    )
+    best, score = "", (0, False)
     # Bound first-capture work without treating a cut line as a source match.
     sample = text if len(text) <= 32768 else text[:32768].rpartition("\n")[0]
     for line in sample.splitlines():
@@ -155,8 +167,11 @@ def search_excerpt(text, size, focus):
         match = re.match(r"^(?:[0-9]+:|.*?:[0-9]+:)(.*)$", line)
         if match:
             hits = len(terms.intersection(_TERM.findall(match[1].casefold())))
-            if hits > score:
-                best, score = line, hits
+            if not hits:
+                continue
+            rank = (hits, bool(prefer_definition) and definition_match(match[1], terms))
+            if rank > score:
+                best, score = line, rank
     return include_line(text, size, fallback, best)
 
 
