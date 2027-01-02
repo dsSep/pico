@@ -43,6 +43,32 @@ def replay(root):
                 path.write_bytes(original)
 
 
+def compare_parsers():
+    """Time only local parsing. AST construction excludes matching and line validation."""
+    import ast
+    import io
+    import tokenize
+
+    from pico.search_freshness import source_view
+
+    def tokens(data):
+        for _ in tokenize.generate_tokens(io.StringIO(data.decode()).readline):
+            pass
+
+    for label, data in (
+        ("plain", b"x = 123  # checkout\n" * 160),
+        ("quoted", b'x = "#123"  # checkout\n' * 160),
+    ):
+        for method in (tokens, ast.parse, source_view):
+            samples = []
+            for _ in range(7):
+                start = perf_counter()
+                for _ in range(24):
+                    method(data)
+                samples.append((perf_counter() - start) * 1000)
+            print(label, method.__name__, round(median(samples), 2))
+
+
 def main():
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -69,3 +95,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    compare_parsers()

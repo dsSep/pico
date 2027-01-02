@@ -55,3 +55,19 @@ def test_multiline_strings_and_incomplete_source():
 def test_hash_in_directory_is_not_source_code():
     text = "tmp/#session/cart.py:1:def checkout(total):"
     assert search_freshness.scope(text, "checkout") == "code:checkout"
+
+
+def test_comment_fast_path_matches_tokenizer():
+    data = b"value = 42 # checkout\r\n# trailing comment\r\n"
+    code, raw = search_freshness.source_view(data)
+    assert b"checkout" not in code
+    assert raw == b"value = 42 # checkout"
+    for prefix in (b's = "# literal"\n', b"s = '# literal'\n"):
+        code, raw = search_freshness.source_view(prefix + data)
+        assert b"checkout" not in code and b"# literal" in code
+        assert raw == prefix + b"value = 42 # checkout"
+
+
+def test_large_input_keeps_raw_match():
+    data = b"# checkout\n" + b"x" * 262144
+    assert search_freshness.source_view(data) == (data, data)

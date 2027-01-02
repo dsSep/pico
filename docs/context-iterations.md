@@ -737,3 +737,25 @@ V66 对可恢复搜索使用全工作区指纹。改动 README 也会导致 Pyth
 python -m scripts.context_freshness
 python -m pytest -q tests/test_context_freshness.py tests/test_context_recovery.py tests/test_snapshot_scope.py tests/test_handoff_race.py
 ~~~
+
+## V70–V72　区分同名、相似名称与注释
+
+在临时工作区用 Pico 搜索 checkout 后，每次只做一个编辑，清空单次核验缓存，再恢复文件。无关组含三种不同标识符、两种新增注释和两种文件末尾变更。相关组含真实调用、声明、导入、赋值、动态字符串引用、修改已引用行和未完成的调用。计时单独加入 24 个文件，每个文件有 160 行相同的行尾注释，测七次独立核验的中位数。三个旧版本用 V72 的脚本调用 main()，避免旧版本运行新加的解析器微基准。
+
+| 版本 | 无关修改误失效 | 相关修改检出 | 注释密集核验中位耗时 |
+|---|---:|---:|---:|
+| V69 0bf7bb6 | 7/7 | 10/10 | 13.18 ms |
+| V70 0daeea8 | 4/7 | 10/10 | 11.64 ms |
+| V71 faa0944 | 0/7 | 10/10 | 29.87 ms |
+| V72 | 0/7 | 10/10 | 14.84 ms |
+
+- V70 对原始结果全部匹配完整标识符的查询使用词边界。原始命中混有相似标识符时继续按子串判断。指纹模式随会话保存，旧会话仍按原策略重检。
+- V71 通过 tokenize 识别真正的注释，保留字符串中的符号，以免漏掉动态引用。对命中文件只忽略尾部空行和纯注释，原始代码行和相对位置仍参与计算。原始结果正文含井号时采用较保守的完整词匹配。曾误将 Windows 路径中的井号当成注释，已改为只看行正文。
+- V72 在没有引号或反斜杠的文件里直接切分注释，其余情况走词法分析。超过 256 KiB 或无法可靠分词时回退到保守检查。单轮对照中，24 份无引号样本的 AST 建树中位耗时 12.65 ms，当前源码处理 1.34 ms。带引号样本分别为 13.73 ms 和 19.18 ms。AST 计时不含取符号及验证原始行的成本，不代表等价实现。暂不引入 AST。
+- 复审保留三项。无关样例误失效降低的代价是 V72 在该压力场景下仍比 V69 慢 1.66 ms。文件内其他代码的改写仍可能触发失效，词法规则不保证程序语义等价。计时依赖本机和样本，不能外推到生产仓库。
+
+~~~shell
+python -m scripts.context_source_edits
+python -m scripts.context_freshness
+python -m pytest -q tests/test_context_source_edits.py tests/test_context_freshness.py tests/test_context_recovery.py
+~~~

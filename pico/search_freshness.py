@@ -72,14 +72,20 @@ def source_view(data):
     if b"#" not in data or len(data) > 262144:
         return data.lower(), raw
     try:
-        lines = data.decode("utf8").split("\n")
-        code = lines.copy()
-        for token in tokenize.generate_tokens(io.StringIO("\n".join(lines)).readline):
-            if token.type == tokenize.ERRORTOKEN:
-                return data.lower(), raw
-            if token.type == tokenize.COMMENT:
-                row, col = token.start
-                code[row - 1] = code[row - 1][:col]
+        text = data.decode("utf8")
+        lines = text.split("\n")
+        # Without string delimiters a hash always starts a Python comment.
+        # Keep the tokenizer for quoted literals and explicit continuations.
+        if '"' not in text and "'" not in text and "\\" not in text:
+            code = [line.partition("#")[0] for line in lines]
+        else:
+            code = lines.copy()
+            for token in tokenize.generate_tokens(io.StringIO(text).readline):
+                if token.type == tokenize.ERRORTOKEN:
+                    return data.lower(), raw
+                if token.type == tokenize.COMMENT:
+                    row, col = token.start
+                    code[row - 1] = code[row - 1][:col]
         end = len(code)
         while end and not code[end - 1].strip():
             end -= 1
