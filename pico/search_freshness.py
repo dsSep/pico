@@ -49,6 +49,17 @@ def literal(text, pattern):
     return needle
 
 
+def scope(text, pattern):
+    """Version the matching rule so saved literal fingerprints stay comparable."""
+    symbol = literal(text, pattern)
+    if not symbol:
+        return None
+    word = re.compile(r"\b" + re.escape(symbol) + r"\b", re.IGNORECASE)
+    if all(word.search(_ROW.fullmatch(line)[3]) for line in text.splitlines()):
+        return "word:" + symbol
+    return symbol
+
+
 def fingerprint(agent, rows=None, *, symbol=None):
     return fingerprints(agent, [symbol], rows)[symbol]
 
@@ -59,7 +70,15 @@ def fingerprints(agent, symbols, rows=None):
     root = getattr(agent, "root", None)
     if not isinstance(root, Path):
         return missing
-    needles = {symbol: symbol.encode() if symbol else None for symbol in missing}
+    needles = {
+        symbol: symbol.removeprefix("word:").encode() if symbol else None
+        for symbol in missing
+    }
+    words = {
+        key: re.compile(rb"\b" + re.escape(needle) + rb"\b")
+        for key, needle in needles.items()
+        if key and key.startswith("word:")
+    }
     snapshots = {symbol: {} for symbol in missing}
     try:
         for path in sources(root):
@@ -69,7 +88,11 @@ def fingerprints(agent, symbols, rows=None):
             hits = [
                 symbol
                 for symbol, needle in needles.items()
-                if not needle or needle in lower
+                if not needle
+                or (
+                    needle in lower
+                    and (symbol not in words or words[symbol].search(lower))
+                )
             ]
             if not hits:
                 continue

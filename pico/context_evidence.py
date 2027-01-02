@@ -52,7 +52,7 @@ class Evidence:
                 and search_recovery.eligible(text, clipped, focus)
                 and hasattr(self.agent, "capture_workspace_snapshot")
             ):
-                symbol = search_freshness.literal(text, args.get("pattern"))
+                symbol = search_freshness.scope(text, args.get("pattern"))
                 scoped = search_freshness.capture(self.agent, text, symbol)
                 self.pending = (
                     name,
