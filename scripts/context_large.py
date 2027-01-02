@@ -77,6 +77,11 @@ def main():
     for mib in (1, 3):
         with TemporaryDirectory() as d:
             agent = populate(Path(d), mib)
+            cold_times = []
+            for _ in range(5):
+                start = perf_counter()
+                assert inspect(SimpleNamespace(root=agent.root))
+                cold_times.append((perf_counter() - start) * 1000)
             tracemalloc.start()
             try:
                 base, reads, parses = observe(agent)
@@ -100,7 +105,9 @@ def main():
                 "warm",
                 r,
                 p,
-                "median_ms",
+                "cold_ms",
+                round(median(cold_times), 2),
+                "warm_ms",
                 round(median(times), 2),
                 "edits",
                 *edits(agent),

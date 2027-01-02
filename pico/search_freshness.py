@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import tokenize
+from collections import OrderedDict
 from pathlib import Path
 
 from .workspace import IGNORED_PATH_NAMES
@@ -153,11 +154,29 @@ _MAX_INDEX_BYTES = 2 * 1024 * 1024
 _MAX_CANDIDATES = 64
 
 
+class _AnalysisIndex:
+    """Agent-local, bounded derived data. Never retain file bodies or ASTs."""
+
+    def __init__(self):
+        self.parsed = OrderedDict()
+        self.references = OrderedDict()
+
+    @staticmethod
+    def put(cache, key, value, limit):
+        cache[key] = value
+        cache.move_to_end(key)
+        if len(cache) > limit:
+            cache.popitem(last=False)
+
+
 class _HelperGuard:
     """Tentative edits are discarded together if the batch exceeds either bound."""
 
-    def __init__(self, root):
-        self.root = root
+    def __init__(self, agent):
+        self.root = agent.root
+        if not hasattr(agent, "_search_analysis"):
+            agent._search_analysis = _AnalysisIndex()
+        self.index = agent._search_analysis
         self.remaining = _MAX_INDEX_BYTES
         self.names_left = _MAX_CANDIDATES
         self.files = {}
@@ -173,15 +192,24 @@ class _HelperGuard:
         return True
 
     def offer(self, symbol, path, relative, significant, word):
-        omitted = set()
-        filtered = function_source(significant, word, omitted)
+        key = self.files[path], symbol
+        cache = self.index.parsed
+        if key in cache:
+            omitted, digest = cache[key]
+            cache.move_to_end(key)
+        else:
+            names = set()
+            filtered = function_source(significant, word, names)
+            if sum(map(len, names)) > 1024:
+                return False
+            omitted = frozenset(names)
+            digest = hashlib.sha256(filtered).hexdigest()
+            self.index.put(cache, key, (omitted, digest), 256)
         self.names_left -= len(omitted)
         if self.names_left < 0:
             return False
         if omitted:
-            self.candidates.append(
-                (symbol, path, relative, omitted, hashlib.sha256(filtered).hexdigest())
-            )
+            self.candidates.append((symbol, path, relative, omitted, digest))
         return True
 
     def apply(self, snapshots):
@@ -189,28 +217,43 @@ class _HelperGuard:
         # Even a textual mention elsewhere vetoes omission.
         if not self.candidates:
             return True
-        pending = self.candidates
-        # Enumerate trusted paths again. A changed file invalidates the entire
-        # observation rather than combining two different workspace states.
-        try:
-            for other in sources(self.root):
-                expected = self.files.pop(other, None)
-                if expected is None:
-                    return False
-                body = other.read_bytes()
-                if hashlib.sha256(body).digest() != expected:
-                    return False
-                pending = [
-                    row
-                    for row in pending
-                    if row[1] == other or not any(name in body for name in row[3])
-                ]
-        except OSError:
-            return False
-        if self.files:
-            return False
-        for symbol, _, relative, _, digest in pending:
-            snapshots[symbol][relative] = digest
+        names = sorted({name for row in self.candidates for name in row[3]})
+        # The bit positions depend on the entire candidate set, not file order.
+        scope = hashlib.sha256(b"\0".join(names)).digest()
+        bits = {name: 1 << i for i, name in enumerate(names)}
+        masks = {}
+        cache = self.index.references
+        for path, digest in self.files.items():
+            key = digest, scope
+            if key in cache:
+                masks[path] = cache[key]
+                cache.move_to_end(key)
+        if len(masks) != len(self.files):
+            seen = 0
+            try:
+                for path in sources(self.root):
+                    seen += 1
+                    if path not in self.files:
+                        return False
+                    if path in masks:
+                        continue
+                    body = path.read_bytes()
+                    digest = hashlib.sha256(body).digest()
+                    if digest != self.files[path]:
+                        return False
+                    mask = sum(bit for name, bit in bits.items() if name in body)
+                    masks[path] = mask
+                    self.index.put(cache, (digest, scope), mask, 4096)
+            except OSError:
+                return False
+            if seen != len(self.files) or len(masks) != len(self.files):
+                return False
+        for symbol, path, relative, omitted, digest in self.candidates:
+            required = sum(bits[name] for name in omitted)
+            if not any(
+                mask & required for other, mask in masks.items() if other != path
+            ):
+                snapshots[symbol][relative] = digest
         return True
 
 
@@ -219,7 +262,7 @@ def fingerprint(agent, rows=None, *, symbol=None):
 
 
 def fingerprints(agent, symbols, rows=None):
-    """One source traversal per batch. Do not cache file bytes across requests."""
+    """Read all sources once, then verify missing reference masks on demand."""
     missing = dict.fromkeys(symbols)
     root = getattr(agent, "root", None)
     if not isinstance(root, Path):
@@ -240,7 +283,7 @@ def fingerprints(agent, symbols, rows=None):
     }
     snapshots = {symbol: {} for symbol in missing}
     guard = (
-        _HelperGuard(root)
+        _HelperGuard(agent)
         if any(key and key.startswith("function:") for key in missing)
         else None
     )
