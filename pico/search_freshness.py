@@ -1,5 +1,6 @@
 """Fingerprint Python search evidence without opening paths from tool text."""
 
+import ast
 import hashlib
 import io
 import json
@@ -61,7 +62,7 @@ def scope(text, pattern):
     if all(word.search(source) for source in sources):
         # If any captured row might be a comment, keep checking its exact bytes.
         return (
-            "word:" if any("#" in source for source in sources) else "code:"
+            "word:" if any("#" in source for source in sources) else "function:"
         ) + symbol
     return symbol
 
@@ -96,6 +97,56 @@ def source_view(data):
         return data.lower(), raw
 
 
+def function_source(data, word):
+    """Drop only simple trailing helpers whose names never occur in retained code."""
+    if len(data) > 65536 or b"def " not in data:
+        return data
+    try:
+        text = data.decode("utf8")
+        tree = ast.parse(text)
+    except (SyntaxError, UnicodeError, ValueError, RecursionError):
+        return data
+    if re.search(
+        r"\b(?:globals|locals|eval|exec|getattr|vars|__dict__|__getattr__)\b", text
+    ):
+        return data
+    lines = data.split(b"\n")
+    end = len(lines)
+    for node in reversed(tree.body[-16:]):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            break
+        args = node.args
+        if (
+            node.decorator_list
+            or node.returns
+            or getattr(node, "type_params", None)
+            or args.defaults
+            or any(args.kw_defaults)
+            or any(
+                a and a.annotation
+                for a in [
+                    *args.posonlyargs,
+                    *args.args,
+                    *args.kwonlyargs,
+                    args.vararg,
+                    args.kwarg,
+                ]
+            )
+            or node.name.startswith("__")
+        ):
+            break
+        start = node.lineno - 1
+        if word.search(b"\n".join(lines[start:end]).lower()):
+            break
+        prefix = b"\n".join(lines[:start])
+        if node.name.encode() in prefix:
+            break
+        end = start
+    if end == len(lines):
+        return data
+    return source_view(b"\n".join(lines[:end]))[1]
+
+
 def fingerprint(agent, rows=None, *, symbol=None):
     return fingerprints(agent, [symbol], rows)[symbol]
 
@@ -107,7 +158,10 @@ def fingerprints(agent, symbols, rows=None):
     if not isinstance(root, Path):
         return missing
     needles = {
-        symbol: symbol.removeprefix("word:").removeprefix("code:").encode()
+        symbol: symbol.removeprefix("word:")
+        .removeprefix("code:")
+        .removeprefix("function:")
+        .encode()
         if symbol
         else None
         for symbol in missing
@@ -115,7 +169,7 @@ def fingerprints(agent, symbols, rows=None):
     words = {
         key: re.compile(rb"\b" + re.escape(needle) + rb"\b")
         for key, needle in needles.items()
-        if key and key.startswith(("word:", "code:"))
+        if key and key.startswith(("word:", "code:", "function:"))
     }
     snapshots = {symbol: {} for symbol in missing}
     try:
@@ -138,12 +192,18 @@ def fingerprints(agent, symbols, rows=None):
             digest = hashlib.sha256(data).hexdigest()
             view = None
             for symbol in hits:
-                if symbol and symbol.startswith("code:"):
+                if symbol and symbol.startswith(("code:", "function:")):
                     if view is None:
                         view, significant = source_view(data)
                         code_digest = hashlib.sha256(significant).hexdigest()
                     if words[symbol].search(view):
-                        snapshots[symbol][relative] = code_digest
+                        if symbol.startswith("function:"):
+                            filtered = function_source(significant, words[symbol])
+                            snapshots[symbol][relative] = hashlib.sha256(
+                                filtered
+                            ).hexdigest()
+                        else:
+                            snapshots[symbol][relative] = code_digest
                 else:
                     snapshots[symbol][relative] = digest
             if rows:

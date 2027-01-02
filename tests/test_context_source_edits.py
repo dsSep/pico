@@ -54,7 +54,7 @@ def test_multiline_strings_and_incomplete_source():
 
 def test_hash_in_directory_is_not_source_code():
     text = "tmp/#session/cart.py:1:def checkout(total):"
-    assert search_freshness.scope(text, "checkout") == "code:checkout"
+    assert search_freshness.scope(text, "checkout") == "function:checkout"
 
 
 def test_comment_fast_path_matches_tokenizer():
